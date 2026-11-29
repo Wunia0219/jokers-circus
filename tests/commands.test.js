@@ -52,7 +52,7 @@ test('cards preserve privacy, colors, empty states and Discord text limits',asyn
  assert.match((await handleCommand(historyCommand(),s)).data.embeds[0].description,/還沒有發放或收回/);
  for(let i=0;i<10;i++)s.grant(guild,user,target,1,'*'.repeat(200),randomUUID());
  const card=(await handleCommand(historyCommand(),s)).data.embeds[0];
- const size=card.author.name.length+card.title.length+card.description.length+card.footer.text.length+card.fields.reduce((n,f)=>n+f.name.length+f.value.length,0);
+ const size=card.author.name.length+card.title.length+card.description.length+(card.footer?.text.length??0)+card.fields.reduce((n,f)=>n+f.name.length+f.value.length,0);
  assert.ok(size<=6000);assert.ok(card.fields.every(f=>f.value.length<=1024));assert.equal(card.color,0xd6b775);
  const invalid=(await handleCommand(historyCommand([{name:'分類',value:'summary'},{name:'早於編號',value:1}]),s)).data.embeds[0];assert.equal(invalid.color,0xc85c76);
  const checkin=historyCommand();checkin.data={name:'簽到'};

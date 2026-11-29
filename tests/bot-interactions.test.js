@@ -134,7 +134,7 @@ test('balance seeds once and retired checkin commands never award chips, even af
   for (let i = 0; i < 2; i++) {
     const balance = card(await invoke(command('戲籌')));
     assert.match(balance.description, /10,000/);
-    assert.match(balance.footer.text, /測試戲籌/);
+    assert.equal(balance.footer.text, '測試戲籌');
   }
   // Use different interaction IDs, as repeated clicks do, rather than replaying one request.
   const responses = await Promise.all(Array.from({ length: 8 }, () => invoke(command('簽到'))));

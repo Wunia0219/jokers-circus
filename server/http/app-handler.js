@@ -184,7 +184,7 @@ export function createActivityHandler({ clientId, clientSecret, publicKey, walle
           else{
             const input=await readJson(req);
             result=duelAction==='checkin'?await wallet.store.checkin(guild,user,{compact:true,duel:true,day:input?.day??'',allowPlay:admissionOpen}):
-              await wallet.store.duelAction(guild,user,duelAction,input,{allowNew:admissionOpen,allowPlay:admissionOpen});
+              await wallet.store.duelAction(guild,user,duelAction,input,{allowNew:admissionOpen,allowPlay:admissionOpen,profileName:session.profile?.name});
             if(result.entry?.delta>0&&duelAction==='hand')try{wallet.duelAnnouncementWake?.();}catch{console.warn('Challenge announcement wake deferred');}
             if(duelAction==='begin')rememberLeaderboardName();
           }

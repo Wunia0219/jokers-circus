@@ -88,7 +88,7 @@ test('BIG events validate tier boundaries and use a compact card with the verifi
   const card=calls[0].payload.embeds[0];assert.match(card.title,/^BIG WIN/);assert.ok(card.thumbnail);assert.equal('image' in card,false);
   assert.equal(store.db.prepare('SELECT status FROM highlight_events').get().status,'sent');
   const payload=highlightAnnouncement({tier:'big',multiplier:15,user,name:'@everyone'});
-  assert.equal(payload.content,`<@${user}>，這局手氣不錯！`);assert.deepEqual(payload.allowed_mentions,{parse:[],users:[user]});
+  assert.equal(payload.content,`<@${user}>，這局手氣不錯！`);assert.equal(payload.embeds[0].footer,undefined);assert.deepEqual(payload.allowed_mentions,{parse:[],users:[user]});
   const mixed=highlightCard([{tier:'big',multiplier:15,name:'A'},{tier:'super',multiplier:50,name:'B'}]).embeds[0];
   assert.match(mixed.title,/^SUPER WIN/);assert.ok(mixed.image);assert.equal('thumbnail' in mixed,false);
 });

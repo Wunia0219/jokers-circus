@@ -111,7 +111,7 @@ test('timeout and leaderboard previews are private and use complete sample conte
     const [embed]=result.embeds;
     assert.equal(embed.title,'排行榜 · 名次晉升');
     assert.match(embed.description,copy);
-    assert.ok(embed.description.startsWith(`<@${user}>\n`));
+    assert.ok(embed.description.startsWith(`名稱待同步（<@${user}>）\n`));
     assert.equal(embed.image.url,'attachment://casino-leaderboard.png');
     assert.equal(result.leaderboardReceipt.previous-result.leaderboardReceipt.current,choice==='leaderboard-entry'?2:4);
     if(choice==='leaderboard-promotion'){
@@ -219,7 +219,7 @@ test('the grant preview attaches the sample receipt to the private reply without
     assert.match(url,/\/messages\/@original$/);
     assert.equal(options.method,'PATCH');
     const data=JSON.parse(options.body.get('payload_json'));
-    assert.match(data.content,/^<@100000000000000009>/);
+    assert.match(data.content,/名稱待同步（<@100000000000000009>）/);
     assert.deepEqual(data.allowed_mentions,{parse:[]});
     assert.equal(data.embeds[0].image.url,'attachment://casino-grant.png');
     assert.equal(data.attachments[0].description,'這次獲得 +500 戲籌');

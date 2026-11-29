@@ -1,11 +1,11 @@
-import {playerMention,playerMentions,playerName} from './player-display.js';
+import {playerMention,playerMentions,playerLabel} from './player-display.js';
 import {GRANT_RECEIPT_NAME,receiptColors} from './casino-receipt.js';
 
 const escapeText=value=>String(value).replace(/@/g,'＠').replace(/[\\`*_{}\[\]()<>~|#]/g,'\\$&');
 
 export function grantAnnouncement({name, user, amount, reason, recordCode}) {
   return {
-    content:`${playerMention(user)??playerName(name)}，你收到 **${amount.toLocaleString('en-US')} 戲籌**！`,
+    content:`${playerLabel(user,name,{nativeMention:true})}，你收到 **${amount.toLocaleString('en-US')} 戲籌**！`,
     embeds:[{title:'戲籌已發放',description:`發放原因：${escapeText(reason)}`,color:receiptColors.even,image:{url:'attachment://'+GRANT_RECEIPT_NAME},footer:{text:'紀錄編號：'+recordCode}}],
     grantReceipt:{amount},
     allowed_mentions:playerMentions([user]),
@@ -30,7 +30,7 @@ export class GrantNotifications {
       const notice={guild:entry.guild,entryId:entry.id,user:entry.user,channel:bot.channel,applicationId:bot.applicationId,status:'sending',revoked:false};
       this.state.set(key,notice); // Persist intent before POST; never blindly repost after a crash.
       let delivery;try{delivery=await bot.send(grantAnnouncement({
-        user:entry.user,amount:entry.delta,reason:entry.reason,recordCode:result.recordCode||'#'+entry.id,
+        user:entry.user,name:result.recipientName,amount:entry.delta,reason:entry.reason,recordCode:result.recordCode||'#'+entry.id,
       }),`grant:${entry.guild}:${requestId}`);}catch{delivery={kind:'uncertain'};}
       this.state.set(key,{...notice,status:delivery.kind,...(delivery.kind==='sent'?{messageId:delivery.messageId}:{})});return delivery;
     });
@@ -70,7 +70,7 @@ export async function grantNotificationStatus(notify,result,interaction,requestI
   if(!notify)return '未通知本人。';
   let delivery;
   try{delivery=await notifyGrant?.(interaction,result,requestId);}catch{delivery={kind:'uncertain'};}
-  if(delivery?.kind==='sent')return '已在遊玩文字頻道發送通知並 @ 玩家（頻道成員皆可見）。';
+  if(delivery?.kind==='sent')return '已在遊玩文字頻道發送通知並 @ 玩家。';
   if(delivery?.kind==='cancelled')return '這筆發放已被收回，未發送通知。';
   if(delivery?.kind==='uncertain')return '戲籌已入帳，通知是否送達尚未確認，請查看遊玩頻道；請勿重新發放。';
   return '戲籌已入帳，但通知未送出；請聯絡維護人員，請勿重新發放。';

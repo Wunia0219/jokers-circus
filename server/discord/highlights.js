@@ -48,7 +48,7 @@ export class Highlights {
     const round = JSON.parse(record.data), tier = highlightTier(round.payout, round.bet), occurred = Date.parse(round.time);
     if (!tier || !Number.isSafeInteger(round.payout) || !Number.isSafeInteger(round.bet) || !Number.isFinite(occurred) || occurred > this.clock() || this.clock() - occurred > HIGHLIGHT_MAX_AGE_MS) return false;
     return !!this.store.db.prepare('INSERT OR IGNORE INTO highlight_events(guild,round_id,name,tier,multiplier,occurred) VALUES(?,?,?,?,?,?)')
-      .run(session.guild, round.id, String(session.profile?.name || '玩家').slice(0, 160), tier, round.payout / round.bet, occurred).changes;
+      .run(session.guild, round.id, String(session.profile?.name || '名稱待同步').slice(0, 160), tier, round.payout / round.bet, occurred).changes;
   }
 
   start() {

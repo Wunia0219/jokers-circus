@@ -14,6 +14,7 @@ import {operationsSettings} from '../server/operations/operations-settings.js';
 import {MaintenanceQuota,performFirestoreMaintenance} from '../server/firestore/backup.js';
 import {checksum} from '../server/recovery/automatic-backup.js';
 import {handleCommand} from '../server/discord/commands.js';
+import {MemberCleanup} from '../cloud/member-cleanup.js';
 
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST,'127.0.0.1:8787');
 const guild='100000000000000001',user='100000000000000002',admin='100000000000000003',other='100000000000000004';
@@ -30,6 +31,28 @@ async function fixture(t){
   const s=await create();return {s,settings,env,directory,create};
 }
 const compact={compact:true};
+
+test('zero-play wallets are checked even without rankings; only confirmed departures disappear from the admin roster',async t=>{
+  const {s}=await fixture(t);
+  await s.state(guild,user,compact);
+  await s.grant(guild,admin,other,500,'never played',randomUUID());
+  const state=new Map();let now=1;
+  const bot={guild,verified:true,verify:async()=>{},request:async path=>path.endsWith('/'+other)
+    ?Response.json({code:10007},{status:404}):Response.json({user:{id:user}})};
+  const sweep=new MemberCleanup({bot,store:s,state,source:'fixture',clock:()=>now});
+  const roster=async()=>(await s.playerWallets(guild)).rows;
+  const initial=await roster();
+  assert.equal(initial.length,2);
+  assert.ok(initial.every(row=>row.rounds===0));
+  await sweep.work();
+  assert.deepEqual(await roster(),initial);
+  now+=86400000;
+  await sweep.work();
+  assert.deepEqual(await roster(),initial.filter(row=>row.user===user));
+  assert.equal(await s.read(s.walletRef(guild,other)),null);
+  assert.equal((await s.auditHistory(guild,other,{category:'all'})).rows.some(row=>row.kind==='grant'),true);
+  assert.equal(await s.read(s.walletRef(guild,other)),null,'viewing historical records does not reopen a retired wallet');
+});
 
 test('confirmed departure closes only the current wallet and backup preserves the new lifetime',async t=>{
   const h=await fixture(t),s=h.s,request=randomUUID();

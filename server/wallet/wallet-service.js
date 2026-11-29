@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { problem } from './wallet-common.js';
 
 const hash = token=>createHash('sha256').update(token).digest('hex');
+export const MAX_SESSION_MS=3600000;
 const displayName=(member,user=member.user)=>member.nick||user?.global_name||user?.username;
 export class WalletService {
   constructor(store,{fetchImpl=globalThis.fetch.bind(globalThis),clock=Date.now,sessions=new Map(),onProfile,revokedAt}={}) {Object.assign(this,{store,fetchImpl,clock,sessions,onProfile,revokedAt});}
@@ -31,7 +32,7 @@ export class WalletService {
     else for(const [key,session] of this.sessions)if(session.expires<=this.clock())this.sessions.delete(key);
     if(this.sessions.size>=10000)throw problem(503,'登入人數已達服務容量，請稍後再試。');
     const sessionToken=randomBytes(32).toString('base64url');
-    const expires=this.clock()+Math.min(3600,Math.max(0,Number(token.expires_in)||0))*1000;
+    const expires=this.clock()+Math.min(MAX_SESSION_MS,Math.max(0,Number(token.expires_in)||0)*1000);
     if(expires<=this.clock())throw problem(401,'Discord 授權已過期，請重新開啟活動。');
     const session={createdAt:this.clock(),guild,user:user.id,walletEpoch:this.store.walletEpoch,profile:{name:displayName(member,user)||'玩家'},expires,accessToken:token.access_token,checked:this.clock(),count:0,window:this.clock()};
     this.sessions.set(hash(sessionToken),session);

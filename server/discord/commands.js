@@ -1,7 +1,8 @@
 import { createPublicKey, verify } from 'node:crypto';
 import { problem } from '../wallet/wallet-common.js';
 import { privateReply, commandError } from './bot-replies.js';
-import {adminPanel,handlePanel,launchControls,parsePanel,panelId} from './discord-panel.js';
+import {adminPanel,COMPONENTS_V2,framedReply,walletRoster,handlePanel,launchControls,parsePanel,panelId} from './discord-panel.js';
+import {commandPlayers,playerLabel} from './player-display.js';
 import {recordLabel} from '../firestore/record-codes.js';
 import {revokeNotificationStatus} from './grant-notification.js';
 import {casinoPreviewCommand, casinoPreviewMessage} from './casino-preview.js';
@@ -81,7 +82,7 @@ export async function handleCommand(interaction, store, adminRoles=[],commandCha
     if(interaction.type===2&&interaction.data.name===casinoPreviewCommand.name&&effects.casinoPreview===true&&
         store.environment==='test'&&store.backend==='firestore'&&commandChannelIds.length){
       const choice=interaction.data.options?.find(option=>option.name==='樣式')?.value;
-      const message=casinoPreviewMessage(choice,{user});
+      const message=casinoPreviewMessage(choice,{user,name:interaction.member.nick||interaction.member.user.global_name||interaction.member.user.username});
       if(message){
         const preview=choice==='grant'?message:withAnnouncementLaunch(message);
         return {type:4,data:{...preview,flags:64,allowed_mentions:{parse:[]}}};
@@ -100,15 +101,15 @@ export async function handleCommand(interaction, store, adminRoles=[],commandCha
     if(!panel&&!['戲籌管理','\u7c4c\u78bc管理'].includes(interaction.data.name))throw problem(400,'不支援此指令。','COMMAND_UNKNOWN');
     const permissions=BigInt(interaction.member.permissions || '0');
     if(!(permissions&8n)&&!interaction.member.roles?.some(id=>adminRoles.includes(id)))throw problem(403,'只有伺服器管理員或指定的戲籌管理身分組可以操作。','COMMAND_ADMIN');
-    if(panel)return await handlePanel(interaction,store,recordField,panel,effects);
+    const players=commandPlayers(interaction,effects.leaderboard);
+    if(panel){
+      const result=await handlePanel({...interaction,players},store,historyPage,panel,effects);
+      return result.type===7&&(interaction.message?.flags&COMPONENTS_V2)&&result.data.embeds?.length?framedReply(result):result;
+    }
     const sub=interaction.data.options?.[0];
     if(!sub)return adminPanel(interaction,store.environment,effects.arcade);
     const args=Object.fromEntries((sub?.options||[]).map(option=>[option.name,option.value]));
-    if(sub?.name==='玩家戲籌'){
-      const page=await store.playerWallets(guild,{after:args['起始玩家']??''});
-      return reply(`本群已建立錢包的玩家，包括只有簽到的玩家。\n查詢時間：${taipeiTime(page.time)}\n這是查詢當下的餘額；重設時會另外保存實際餘額。\n\n${page.rows.length?'每頁最多 20 位。':'本群還沒有已建立錢包的玩家。'}${page.next?`\n下一頁：/戲籌管理 玩家戲籌 起始玩家:${page.next}`:''}`,'玩家戲籌','info',
-        page.rows.map(w=>({name:`玩家 ${w.user}`,value:`<@${w.user}> · **${number(w.balance)} 戲籌**\n遊玩 ${number(w.rounds)} 局`})));
-    }
+    if(sub?.name==='玩家戲籌')return await walletRoster({...interaction,players},store,args['起始玩家']);
     if(sub?.name==='重設戲籌'){
       const saved=args['紀錄編號'],page=args['頁碼']??1;
       if(!Number.isInteger(page)||page<1||page>5||(!saved&&page!==1))throw problem(400,'請先執行重設，再使用紀錄編號查看其他頁。','RESET_PAGE');
@@ -117,8 +118,9 @@ export async function handleCommand(interaction, store, adminRoles=[],commandCha
       const pages=Math.ceil(r.entries.length/20);
       if(page>pages)throw problem(400,'這筆紀錄沒有此頁。','RESET_PAGE');
       const rows=r.entries.slice((page-1)*20,page*20),id=r.reset.requestId;
+      await players.load(rows.map(w=>w.user));
       return reply(`${r.duplicate?'以下為原重設報表，這次沒有再次重設。':'本群所有已建立錢包的玩家，已在同一筆交易中重設為 **10,000 戲籌**。'}\n重設時間：${taipeiTime(r.reset.time)}\n共 ${r.reset.count} 位玩家；重設前總戲籌 **${BigInt(r.reset.totalBefore).toLocaleString('en-US')}**。\n\n下方為重設前一刻的實際餘額 → 重設餘額。\n週簽到進度與遊玩歷史均已保留。重設後的新遊玩會從 10,000 開始結算。\n\n紀錄編號：\`${id}\`\n第 ${page} / ${pages} 頁${pages>1?`\n翻頁：/戲籌管理 重設戲籌 紀錄編號:${id} 頁碼:${page<pages?page+1:1}`:''}`,
-        r.duplicate?'重設紀錄':'戲籌已重設','info',rows.map(w=>({name:`玩家 ${w.user}`,value:`<@${w.user}>\n**${number(w.before)} → ${number(w.after)}** 戲籌`})));
+        r.duplicate?'重設紀錄':'戲籌已重設','info',rows.map(w=>({name:'玩家',value:`${players.label(w.user)}\n**${number(w.before)} → ${number(w.after)}** 戲籌`})));
     }
     if(sub?.name==='更正'){
       const r=await store.reverse(guild,user,args['紀錄編號'],args['原因'],interaction.id);
@@ -133,8 +135,10 @@ export async function handleCommand(interaction, store, adminRoles=[],commandCha
     const target=args['成員'];
     if(!interaction.data.resolved?.members?.[target]||interaction.data.resolved?.users?.[target]?.bot)throw problem(400,'請選擇本伺服器中的真人成員。','COMMAND_MEMBER');
     if(sub?.name==='發放'){
-      const r=await store.grant(guild,user,target,args['數量'],args['原因'],interaction.id);
-      return reply(r.duplicate?`這筆 **${number(r.entry.delta)} 戲籌**之前已經送給 <@${target}>，這次沒有再加一次。`:`已幫 <@${target}> 加上 **${number(r.entry.delta)} 戲籌**。`,r.duplicate?'這筆已經發過了':'戲籌送到了',r.duplicate?'warning':'success',[
+      await players.load([target]);
+      const r=await store.grant(guild,user,target,args['數量'],args['原因'],interaction.id,players.name(target));
+      const recipient=playerLabel(target,r.recipientName??(r.duplicate?null:players.name(target)));
+      return reply(r.duplicate?`這筆 **${number(r.entry.delta)} 戲籌**之前已經送給 ${recipient}，這次沒有再加一次。`:`已幫 ${recipient} 加上 **${number(r.entry.delta)} 戲籌**。`,r.duplicate?'這筆已經發過了':'戲籌送到了',r.duplicate?'warning':'success',[
         {name:'這筆發放前後',value:`${number(r.entry.before)} → **${number(r.entry.after)}**`,inline:true},
         {name:'紀錄編號',value:recordLabel({...r.entry,recordCode:r.recordCode}),inline:true},
         {name:'發放原因',value:escapeText(args['原因'])},
@@ -145,7 +149,8 @@ export async function handleCommand(interaction, store, adminRoles=[],commandCha
       const labels={rewards:'發放與收回',checkin:'週簽到',summary:'遊戲摘要',game:'遊戲明細',all:'全部戲籌紀錄'};
       if(!Object.hasOwn(labels,category))throw problem(400,'無效的紀錄分類。','AUDIT_FILTER');
       const period=days===0?'全部期間':days===1?'今天':`近 ${days} 天`;
-      let description=`<@${target}> · ${period}（台灣時間）`;
+      await players.load([target]);
+      let description=`${players.label(target)} · ${period}（台灣時間）`;
       if(category==='summary'){
         if(args['早於編號']!==undefined)throw problem(400,'遊戲摘要不使用早於編號，請改選遊戲明細查詢逐局紀錄。','SUMMARY_CURSOR');
         const {game}=await store.auditSummary(guild,target,days);
@@ -154,7 +159,8 @@ export async function handleCommand(interaction, store, adminRoles=[],commandCha
           {name:'總得獎',value:number(game.payout),inline:true},{name:'戲籌變化',value:signed(game.net),inline:true},
         ]);
       }
-      const {rows,next}=await store.auditHistory(guild,target,{category,days,before:args['早於編號']});
+      const page=await store.auditHistory(guild,target,{category,days,before:args['早於編號']});
+      const {rows,fields,next}=await historyPage(page,players);
       if(category==='checkin'){
         const {checkin}=await store.auditSummary(guild,target,days);
         description+=`\n這段時間簽到 ${number(checkin.days)} 天，共領了 ${number(checkin.total)} 戲籌。`;
@@ -162,10 +168,13 @@ export async function handleCommand(interaction, store, adminRoles=[],commandCha
       const empty={rewards:'還沒有發放或收回的紀錄。',checkin:'這段時間還沒有簽到紀錄。',game:'這位玩家在這段時間還沒玩過。',all:'這段時間還沒有戲籌變動。'};
       description+=rows.length?'\n最新的放在最上面。':`\n${empty[category]}`;
       if(rows.length)description+=next?`\n想看更早的紀錄，把「早於編號」填入 ${next}，其他條件不用改。`:'\n已經看到最早一筆了。';
-      return reply(description,labels[category],'info',rows.map(recordField));
+      return reply(description,labels[category],'info',fields);
     }
     throw problem(400,'不支援此操作。','COMMAND_UNKNOWN');
-  }catch(error){return commandFailure(interaction,store,error);}
+  }catch(error){
+    const result=commandFailure(interaction,store,error);
+    return interaction.message?.flags&COMPONENTS_V2?framedReply(result):result;
+  }
 }
 
 function commandFailure(interaction,store,error){
@@ -184,12 +193,28 @@ const number=value=>value.toLocaleString('en-US');
 const signed=value=>`${value>=0?'+':''}${number(value)}`;
 const taipeiTime=value=>new Date(Date.parse(value)+8*3600000).toISOString().slice(0,19).replace('T',' ')+'（台灣時間）';
 const escapeText=value=>String(value).replace(/@/g,'＠').replace(/[\\`*_{}\[\]()<>~|#]/g,'\\$&');
-function recordField(r){
-  if(r.kind==='reset')return {name:`#${r.id}｜餘額重設｜重設為 ${number(r.after)} 戲籌`,value:`${taipeiTime(r.time)}\n管理員：<@${r.actor}>\n重設前餘額：${number(r.before)}\n重設後餘額：${number(r.after)}\n週簽到進度與遊玩歷史保留。`};
+async function historyPage(page,players,budget=5600){
+  await players.load(page.rows.map(row=>row.actor));
+  const fields=[];
+  // Discord allows 6,000 characters across the embed. Reserve 400 for the
+  // title, selected player, period, pagination instructions, author and footer.
+  let remaining=budget;
+  for(const row of page.rows){
+    const field=recordField(row,players);
+    const length=field.name.length+field.value.length;
+    if(length>remaining)break;
+    fields.push(field);
+    remaining-=length;
+  }
+  const rows=page.rows.slice(0,fields.length);
+  return {fields,rows,next:rows.length<page.rows.length?rows.at(-1).id:page.next};
+}
+function recordField(r,players){
+  if(r.kind==='reset')return {name:`#${r.id}｜餘額重設｜重設為 ${number(r.after)} 戲籌`,value:`${taipeiTime(r.time)}\n管理員：${players.label(r.actor)}\n重設前餘額：${number(r.before)}\n重設後餘額：${number(r.after)}\n週簽到進度與遊玩歷史保留。`};
   const labels={grant:'收到戲籌',reversal:'收回誤發戲籌',checkin:'週簽到',spin:'遊玩紀錄',test_seed:'試玩起始戲籌',welcome:'新手戲籌'};
   const time=new Date(Date.parse(r.time)+8*3600000).toISOString().slice(0,16).replace('T',' ');
   const status=r.kind==='grant'?`\n${r.reversal_id?`這筆已收回（${r.reversalCode||'#'+r.reversal_id}）`:'這筆已收到'}`:r.kind==='reversal'?`\n對應發放：${r.referenceCode||'#'+r.reference}`:'';
   const reason=r.kind==='test_seed'?'試玩時的起始戲籌':r.kind==='spin'?r.reason.replace('派彩','拿到'):r.reason;
   return {name:`${recordLabel(r)}｜${labels[r.kind]||'其他紀錄'}｜${signed(r.delta)} 戲籌`,
-    value:`${time}${r.actor?`｜<@${r.actor}>`:''}\n${r.kind==='spin'?'這局':'原因'}：${escapeText(reason)}\n戲籌：${number(r.before)} → ${number(r.after)}${status}`};
+    value:`${time}${r.actor?`｜${players.label(r.actor)}`:''}\n${r.kind==='spin'?'這局':'原因'}：${escapeText(reason)}\n戲籌：${number(r.before)} → ${number(r.after)}${status}`};
 }

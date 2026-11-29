@@ -1,5 +1,5 @@
 import {winTier,WIN_TITLES} from '../../src/game/win-tier.js';
-import {playerName,playerMention,playerMentions} from './player-display.js';
+import {playerName,playerLabel,playerMention,playerMentions} from './player-display.js';
 import {winCardFilename} from './discord-win-card.js';
 
 export const HIGHLIGHT_WINDOW_MS=10*60*1000;
@@ -31,7 +31,7 @@ const multiplier=value=>multiplierFormat.format(value);
 const artwork=tier=>({[styles[tier].media]:{url:HIGHLIGHT_ART[tier]}});
 
 export function highlightAnnouncement(entry){
-  const {tier}=entry,style=styles[tier],name=playerMention(entry.user)||playerName(entry.name);
+  const {tier}=entry,style=styles[tier],name=playerLabel(entry.user,entry.name,{nativeMention:true});
   const value=`${multiplier(entry.multiplier)}×`;
   return {
     content:`${name}，${style.announcementGreeting??style.greeting}`,

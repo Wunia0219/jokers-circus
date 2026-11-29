@@ -1,4 +1,4 @@
-import {playerMention} from './player-display.js';
+import {playerLabel} from './player-display.js';
 import {leaderboardGames,leaderboardPeriods} from '../wallet/leaderboard.js';
 import {LEADERBOARD_RECEIPT_NAME} from './casino-receipt.js';
 
@@ -17,7 +17,7 @@ function rankDescription({game,previous,current},boldGain){
 export function leaderboardNotice(event,{groupPeriods=false}={}){
   const changes=event.changes.filter(change=>change.previous!==null&&placesGained(change)>0);
   if(!changes.length)return null;
-  const actor=playerMention(event.user)??'玩家';
+  const actor=playerLabel(event.user,event.name,{nativeMention:true});
   const featured=changes.reduce((best,change)=>placesGained(change)>placesGained(best)?change:best);
   const grouped=groupPeriods&&!event.sharedPeriod;
   const lines=grouped?['cycle','all'].flatMap(period=>{

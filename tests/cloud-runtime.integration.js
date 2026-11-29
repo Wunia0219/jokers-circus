@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {Miniflare,convertV4MiniflareOptions,Response as MFResponse} from 'miniflare';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
-import {randomUUID,generateKeyPairSync,randomBytes,sign} from 'node:crypto';
+import {createHash,randomUUID,generateKeyPairSync,randomBytes,sign} from 'node:crypto';
 import {WalletStore} from '../server/wallet/wallet.js';
 import {FirestoreWalletStore} from '../server/firestore/wallet.js';
 import {firestoreImportPlan,importFirestore} from '../server/firestore/import.js';
@@ -346,20 +346,23 @@ for(const casino of [false,true])test(`real workerd persists quotas/sessions, Di
  const resetRaw=JSON.stringify(resetInteraction),resetSignature=sign(null,Buffer.from(timestamp+resetRaw),ed.privateKey).toString('hex');
  const resetReply=await mf.dispatchFetch('http://localhost/api/interactions',{method:'POST',headers:{'x-signature-timestamp':timestamp,'x-signature-ed25519':resetSignature,'Content-Type':'application/json'},body:resetRaw});assert.deepEqual(await resetReply.json(),{type:5,data:{flags:64}});
  assert.equal((await call('/__ops/pause',{adminAuth:true,body:{}})).status,200);assert.equal(replies.length,(casino?4:2)+arcadeReplies);assert.equal(replies.at(-1).embeds[0].title,'戲籌已重設');
- const playerReset=replies.at(-1).embeds[0].fields.find(field=>field.value.includes(`<@${user}>`));
+ const playerReset=replies.at(-1).embeds[0].fields.find(field=>field.value.includes(`<@${user}>`)||field.value.includes(`名稱待同步（ID ${user}）`));
  assert.match(playerReset.value,new RegExp((forced.state.balance+(casino?2000:0)).toLocaleString('en-US')+' → 10,000'));assert.equal((await call('/api/checkin',{token,body:{}})).status,503);
  for(let i=0;i<20;i++){const b=await call('/__ops/backup',{adminAuth:true,body:{}});assert.equal(b.status,200,JSON.stringify(b));if(i===0)await sdk.grant(guild,user,user,7,'concurrent readTime fixture',randomUUID());if(b.data.complete)break;if(i===19)assert.fail('Backup did not finish');}
  assert.equal((await call('/__ops/export',{adminAuth:true,body:{}})).status,409,'backup readTime excludes later progress, so export is refused');
  for(let i=0;i<20;i++){const b=await call('/__ops/backup',{adminAuth:true,body:{}});assert.equal(b.status,200);if(b.data.complete)break;if(i===19)assert.fail('Latest backup did not finish');}
  assert.equal((await call('/__ops/activate',{adminAuth:true,body:activation})).status,200);
- const hasWin=()=>announcements.some(p=>casino?p.embeds?.[0]?.image?.url==='attachment://big-win.png':p.embeds?.[0]?.title?.includes('MEGA WIN'));
+ const forcedNonce=createHash('sha256').update('win:'+guild+':'+forced.round.id).digest('hex').slice(0,24);
+ const isForcedBig=p=>p.embeds?.[0]?.image?.url==='attachment://big-win.png'&&p.content.startsWith(`<@${user}>，`)&&p.nonce===forcedNonce;
+ const hasWin=()=>announcements.some(p=>casino?isForcedBig(p):p.embeds?.[0]?.title?.includes('MEGA WIN'));
  for(let i=0;i<150&&!hasWin();i++)await delay(100);
  assert.ok(hasWin(),'durable alarm recovers outbox without enqueue hint');
  if(casino){
-   const big=announcements.find(p=>p.embeds?.[0]?.image?.url==='attachment://big-win.png');
+   const big=announcements.find(isForcedBig);
    for(let i=0;i<150&&!announcements.some(p=>p.embeds?.[0]?.image?.url==='attachment://clear-dealer.webp');i++)await delay(100);
    const clears=announcements.filter(p=>p.embeds?.[0]?.image?.url==='attachment://clear-dealer.webp');
    assert.equal(clears.length,1,'committed challenge clear sends once despite replay and restart');
+   assert.ok(clears[0].content.startsWith(`<@${user}>，`)&&!clears[0].embeds[0].footer);
    assert.match(clears[0].embeds[0].description,/2,500/);
    assert.match(big.attachments[0].description,/^BIG WIN · [\d,.]+×，單局獎金倍率$/);
    assert.equal(big.components[0].components[0].style,1);
@@ -373,6 +376,7 @@ for(const casino of [false,true])test(`real workerd persists quotas/sessions, Di
    try{
     const rank=await Promise.race([rankAnnouncement.promise,delay(20000,null,{signal:stopRankWait.signal}).then(()=>{throw new Error('Departure leaderboard announcement was not sent');})]);
     assert.match(rank.embeds[0].description,/野球拳\s+第 2 名 → 第 1 名（\*\*上升 1 名\*\*）/u);
+    assert.ok(rank.embeds[0].description.startsWith(`<@${user}>\n`)&&!rank.embeds[0].footer);
     assert.equal(rank.embeds[0].image.url,'attachment://casino-leaderboard.png');
     assert.deepEqual(rank.allowed_mentions,{parse:[]});
    }finally{stopRankWait.abort();}

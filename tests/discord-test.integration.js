@@ -59,7 +59,7 @@ test('test App shares production command panels without a bot and settles only t
   assert.equal((await rt.call('/api/wallet',{token:b})).data.state.balance,10500);assert.equal((await rt.call('/api/playtest/state',{token:b})).data.wallet.balance,10500);assert.equal((await rt.call('/api/wallet',{token:a})).data.state.balance,10000);
   const duplicate=await perform({...submit,id:snowflake(),token:'duplicate-fixture-token'});assert.match(duplicate.data.embeds[0].description,/沒有再次發放/);
   const changed=form(modal,{member:rt.users.A,amount:'500',reason:'測試獎勵'});assert.notEqual((await perform(changed)).data.embeds[0].title,'戲籌已發放');assert.equal((await rt.call('/api/wallet',{token:a})).data.state.balance,10000,'a form cannot grant to a second player under the same request ID');
-  const roster=await perform(click(panel,'玩家戲籌'));assert.ok(roster.data.embeds[0].fields.some(row=>row.value.includes(rt.users.B)));
+  const roster=await perform(click(panel,'玩家戲籌'));assert.ok(JSON.stringify(roster.data.components[0]).includes(rt.users.B));
   const revoked=await perform(form(await perform(click(granted,'收回這筆發放')),{reason:'測試撤回'}));assert.equal(revoked.data.embeds[0].title,'誤發戲籌已收回');assert.equal((await rt.call('/api/wallet',{token:b})).data.state.balance,10000);
   // A second reversal must not leave an unrecoverable intent in the player's DO.
   const failed=await perform(form(await perform(click(granted,'收回這筆發放')),{reason:'再收回'}));assert.notEqual(failed.data.embeds[0].title,'誤發戲籌已收回');assert.equal((await rt.call('/api/wallet',{token:b})).status,200);

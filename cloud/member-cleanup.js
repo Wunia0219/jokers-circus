@@ -1,3 +1,5 @@
+import {MAX_SESSION_MS} from '../server/wallet/wallet-service.js';
+
 // Sweep the verified bot's own guild. Names, wallet balance and visits are never evidence of departure.
 const DAY=86400000,BATCH=8;
 export class MemberCleanup {
@@ -6,6 +8,16 @@ export class MemberCleanup {
     this.cutoffs=new Map();
   }
   key(user){return 'member-cleanup:'+this.source+':'+this.bot.guild+':'+user;}
+  pruneExpiredChecks(now){
+    const prefix=this.key(''),revoked=this.key('revoked:');
+    // Old releases stored JSON null after a check completed. Restrict both
+    // ranges to this source and guild, preserving live probes and scan cursors.
+    const sql=this.board.sql;
+    sql.exec("DELETE FROM cloud_state WHERE key>=? AND key<? AND value='null'",prefix+'0',prefix+':');
+    sql.exec("DELETE FROM cloud_state WHERE key>=? AND key<? AND json_type(value)='integer' AND CAST(value AS INTEGER)<=?",
+      revoked+'0',revoked+':',now-MAX_SESSION_MS);
+    this.cutoffs.clear();
+  }
   revokedAt(guild,user){
     if(guild!==this.bot.guild)return null;
     if(!this.cutoffs.has(user)){
@@ -17,7 +29,7 @@ export class MemberCleanup {
   confirmed(guild,user){
     if(guild!==this.bot.guild)return;
     if(this.probe?.user===user)this.probe.cancelled=true;
-    if(this.state.get(this.key(user))!=null)this.state.set(this.key(user),null);
+    if(this.state.get(this.key(user))!=null)this.state.delete(this.key(user));
   }
   async membership(guild,user,{verifyGuild=false}={}){
     if(guild!==this.bot.guild||this.state.get(this.key('retry'))>this.clock())return 'unknown';
@@ -55,8 +67,10 @@ export class MemberCleanup {
   }
   async sweep(){
     const guild=this.bot.guild,now=this.clock(),scan=this.state.get(this.key('scan'))||{};
-    if(scan.due>now||this.state.get(this.key('retry'))>now||!this.board.state().seeded)return;
-    const rows=this.board.sql.exec('SELECT user FROM leaderboard_scores WHERE guild=? AND user>? ORDER BY user LIMIT ?',guild,scan.after||'',BATCH).toArray();
+    if(scan.due>now||this.state.get(this.key('retry'))>now)return;
+    // Use the same open-wallet inventory as the admin panel. Membership checks
+    // must also cover never-played wallets while ranking updates are delayed.
+    const {rows,next}=await this.store.playerWallets(guild,{after:scan.after||'',limit:BATCH});
     const batch={at:now,present:0,pending:0,absent:0,unknown:0,removed:0};
     for(const {user} of rows){
       const key=this.key(user),prior=this.state.get(key);
@@ -74,11 +88,11 @@ export class MemberCleanup {
           // A verified login or a wallet change while the check runs cancels this removal.
           const removed=await this.store.retireMember(guild,user,prior.revision,()=>!probe.cancelled&&this.clock()-observedAt<60000&&this.state.get(key)?.missingAt===prior.missingAt);
           if(removed){batch.removed++;this.state.set(this.key('revoked:'+user),this.clock());this.cutoffs.delete(user);}
-          this.state.set(key,null);
+          this.state.delete(key);
         }
       }
       this.state.set(this.key('scan'),{after:user});
     }
-    this.state.set(this.key('scan'),{...(rows.length<BATCH?{due:now+DAY}:{after:rows.at(-1).user}),batch});
+    this.state.set(this.key('scan'),{...(next?{after:next}:{due:now+DAY}),batch});
   }
 }

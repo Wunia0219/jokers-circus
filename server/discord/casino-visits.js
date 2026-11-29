@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {playerName,playerMention,playerMentions} from './player-display.js';
+import {playerLabel,playerMentions} from './player-display.js';
 import {problem} from '../wallet/wallet-common.js';
 import {RECEIPT_NAME, receiptColors, receiptLabels, receiptSummary} from './casino-receipt.js';
 import {ARCADE_RECEIPT_NAME,arcadeReceiptSummary} from './arcade-receipt.js';
@@ -22,7 +22,7 @@ export function casinoVisitStatus(data){
   return status;
 }
 export function visitMessage(visit,end,reason){
-  const name=playerMention(visit.user)||`**${playerName(visit.name)}**`,allowed_mentions=playerMentions([visit.user]);
+  const name=playerLabel(visit.user,visit.name,{nativeMention:true}),allowed_mentions=playerMentions([visit.user]);
   if(!end)return {content:`♠ **入場** · ${name}，歡迎來玩！`,allowed_mentions};
   account(end);const net=end.net-visit.start.net,rounds=end.rounds-visit.start.rounds;
   if(!Number.isSafeInteger(net)||!Number.isSafeInteger(rounds)||rounds<0)throw new Error('Visit accounting moved backwards');
@@ -58,7 +58,18 @@ export class CasinoVisits {
   }
   save(){this.state.set('casino-visits',this.data);}
   serial(task){const next=this.tail.then(task);this.tail=next.catch(()=>{});return next;}
-  prune(){const now=this.clock();this.data.events=this.data.events.filter(e=>e.status==='pending'||e.status==='sending'||now-e.at<86400000);}
+  prune(now=this.clock()){
+    const before=this.data.events.length;
+    this.data.events=this.data.events.filter(e=>e.status==='pending'||e.status==='sending'||now-e.at<86400000);
+    let changed=this.data.events.length!==before;
+    for(const event of this.data.events){
+      if(event.payload&&['sent','uncertain'].includes(event.status)){delete event.payload;changed=true;}
+    }
+    for(const [instance,until] of Object.entries(this.data.closed)){
+      if(until<=now){delete this.data.closed[instance];changed=true;}
+    }
+    return changed;
+  }
   enqueue(payload){
     this.prune();
     // Completed receipts must not turn a queue bound into a daily visit limit.
@@ -96,11 +107,12 @@ export class CasinoVisits {
       this.data.closed[instanceKey]=now+VISIT_TIMEOUT_MS;this.save();
     }else if(this.data.closed[instanceKey]>now)return {enabled:true,active:false,closed:true};
     if(visit&&this.deadline(visit)<=now){await this.finish(key,visit,visit.closing?'closed':'timeout');visit=null;}
+    if(visit&&session.profile?.name)visit.name=String(session.profile.name).slice(0,160);
     if(input.action==='enter'){
       if(!visit){
         if(Object.keys(this.data.visits).length>=128)throw problem(503,'公告連線數已達上限，遊戲仍可使用。');
         const start=account(await this.readAccount(session.guild,session.user));
-        visit={guild:session.guild,user:session.user,name:String(session.profile?.name||'玩家').slice(0,160),start,leases:{},closing:0};
+        visit={guild:session.guild,user:session.user,name:String(session.profile?.name||'名稱待同步').slice(0,160),start,leases:{},closing:0};
         this.enqueue(visitMessage(visit));this.data.visits[key]=visit;
       }
       // Expired instances cannot keep a disconnected tab alive indefinitely.
@@ -120,6 +132,7 @@ export class CasinoVisits {
   deadline(visit){return visit.closing||Math.max(0,...Object.values(visit.leases));}
   sweep(){return this.serial(async()=>{
     const now=this.clock();let count=0;
+    if(this.prune(now))this.save();
     for(const [key,visit] of Object.entries(this.data.visits))if(this.deadline(visit)<=now){await this.finish(key,visit,visit.closing?'closed':'timeout');if(++count>=4)break;}
   });}
   flush(){
@@ -136,6 +149,7 @@ export class CasinoVisits {
       await this.serial(()=>{
         const e=this.data.events.find(e=>e.id===event.id);if(!e)return;
         e.status=outcome.kind==='retry'?'pending':outcome.kind;e.messageId=outcome.messageId;
+        if(e.status==='sent'||e.status==='uncertain')delete e.payload;
         this.data.nextAttempt=this.clock()+(outcome.kind==='retry'?outcome.delay:1000);this.save();
       });
       if(outcome.kind!=='sent')return;

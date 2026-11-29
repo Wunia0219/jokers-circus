@@ -10,7 +10,7 @@ export function memorySql(){
   const db=new DatabaseSync(':memory:');
   const sql={exec(query,...args){
     const statement=db.prepare(query);
-    if(/^SELECT/i.test(query.trim())){
+    if(statement.columns().length){
       const rows=statement.all(...args);
       return {toArray:()=>rows,one:()=>rows[0]};
     }

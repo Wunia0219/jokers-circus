@@ -43,7 +43,10 @@ export class Leaderboard {
     sql.exec(`CREATE TABLE IF NOT EXISTS leaderboard_outbox (id INTEGER PRIMARY KEY, payload TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'pending', due INTEGER NOT NULL DEFAULT 0)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS leaderboard_departures (id INTEGER PRIMARY KEY, guild TEXT NOT NULL,
-      user TEXT NOT NULL, start INTEGER NOT NULL, time TEXT NOT NULL)`);
+      user TEXT NOT NULL, start INTEGER NOT NULL, time TEXT NOT NULL, name TEXT)`);
+    if(!sql.exec('PRAGMA table_info(leaderboard_departures)').toArray().some(column=>column.name==='name')){
+      sql.exec('ALTER TABLE leaderboard_departures ADD COLUMN name TEXT');
+    }
     sql.exec('CREATE INDEX IF NOT EXISTS leaderboard_departures_player ON leaderboard_departures(guild,user,id)');
     sql.exec('CREATE INDEX IF NOT EXISTS leaderboard_outbox_status ON leaderboard_outbox(status,id)');
     for(const [period,games] of Object.entries(amounts))for(const [game,expression] of Object.entries(games))
@@ -69,16 +72,16 @@ export class Leaderboard {
     return (Number.isSafeInteger(start)&&id>start)||this.sql.exec(`SELECT 1 FROM leaderboard_departures
       WHERE guild=? AND user=? AND start<? AND id>=? LIMIT 1`,guild,user,id,id).toArray().length>0;
   }
-  queueDeparture({guild,user,start},end,time){
+  queueDeparture({guild,user,start,name},end,time){
     if(guild!==this.announcementGuild||!Number.isSafeInteger(start.revision)||!Number.isSafeInteger(end.revision)||
       end.revision<=start.revision||end.revision<=this.state().quietThrough)return false;
     if(end.rounds===start.rounds&&!end.duel?.entries)return false;
-    this.sql.exec('INSERT OR IGNORE INTO leaderboard_departures VALUES(?,?,?,?,?)',end.revision,guild,user,start.revision,time);
+    this.sql.exec('INSERT OR IGNORE INTO leaderboard_departures (id,guild,user,start,time,name) VALUES(?,?,?,?,?,?)',end.revision,guild,user,start.revision,time,name??null);
     return true;
   }
   releaseDepartures(cursor){
     const closed=this.sql.exec('SELECT * FROM leaderboard_departures WHERE id<=? ORDER BY id LIMIT 16',cursor).toArray();
-    for(const {id,guild,user,start,time} of closed)this.transaction(()=>{
+    for(const {id,guild,user,start,time,name} of closed)this.transaction(()=>{
       const rows=this.sql.exec(`SELECT id,payload FROM leaderboard_outbox WHERE id>? AND id<=?
         AND status='held' AND json_extract(payload,'$.user')=? ORDER BY id`,start,id,user).toArray();
       const cycle=this.reset(guild)?.id??null,boards=new Map();
@@ -94,7 +97,7 @@ export class Leaderboard {
       }
       const changes=[...boards.values()].filter(change=>change.current<change.previous);
       if(changes.length)this.sql.exec('INSERT OR IGNORE INTO leaderboard_outbox (id,payload) VALUES(?,?)',id,
-        JSON.stringify({user,time,sharedPeriod:cycle===null,changes,departure:true}));
+        JSON.stringify({user,name,time,sharedPeriod:cycle===null,changes,departure:true}));
       this.sql.exec('DELETE FROM leaderboard_departures WHERE id=?',id);
     });
     return closed.length===16;
@@ -111,6 +114,10 @@ export class Leaderboard {
     const rows=this.sql.exec(`SELECT user,name,expires FROM leaderboard_names
       WHERE guild=? AND user IN (${placeholders})`,guild,...users).toArray();
     return new Map(rows.map(row=>[row.user,row]));
+  }
+  pruneOrphanNames(now){
+    this.sql.exec(`DELETE FROM leaderboard_names WHERE expires<=? AND NOT EXISTS (
+      SELECT 1 FROM leaderboard_scores s WHERE s.guild=leaderboard_names.guild AND s.user=leaderboard_names.user)`,now);
   }
   remember(guild,user,name,expires=Number.MAX_SAFE_INTEGER){
     name=Array.from(String(name??'').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,'').trim()).slice(0,48).join('');
@@ -230,7 +237,7 @@ export class Leaderboard {
           ON CONFLICT(guild,user) DO UPDATE SET all_${game}=all_${game}+excluded.all_${game},
           cycle_${game}=cycle_${game}+excluded.cycle_${game}`,guild,user,amount,amount);
         if(changes.length)this.sql.exec('INSERT INTO leaderboard_outbox (id,payload,status) VALUES(?,?,?)',entry.id,
-          JSON.stringify({user,time:entry.time,sharedPeriod:periods.length===1,cycle,changes}),this.activeVisitStart?'held':'pending');
+          JSON.stringify({user,...(!this.activeVisitStart?{name:this.name(guild,user)??null}:{}),time:entry.time,sharedPeriod:periods.length===1,cycle,changes}),this.activeVisitStart?'held':'pending');
       }
       this.sql.exec('UPDATE leaderboard_state SET cursor=? WHERE id=1',cursor);
     });

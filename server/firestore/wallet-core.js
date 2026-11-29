@@ -312,7 +312,7 @@ export class FirestoreWalletCore {
           wallet.duel=transition.state;
           answer={entry:credit(transition.delta,DUEL_LEDGER_KIND,user,transition.reason,operation.requestId),matchId:transition.matchId,
             ...(transition.duel?{duel:transition.duel}:{}),...(transition.plan?{plan:transition.plan,ruleVersion:transition.ruleVersion}:{})};
-        }else if(kind==='grant')answer={entry:credit(operation.amount,'grant',operation.actor,operation.reason)};
+        }else if(kind==='grant')answer={entry:credit(operation.amount,'grant',operation.actor,operation.reason),...(operation.recipientName?{recipientName:operation.recipientName}:{})};
         else if(kind==='reversal')answer={entry:credit(-original.delta,'reversal',operation.actor,operation.reason,String(operation.entryId))};
         else if(kind==='fixture')answer={entry:credit(operation.balance-wallet.balance,'test_fixture',null,'本機驗收情境初始餘額')};
         if(recordCode&&answer.entry)answer.recordCode=recordCode;
@@ -324,7 +324,7 @@ export class FirestoreWalletCore {
         const announcement=round&&this.highlightsGuild===guild?highlightEvent(guild,profileName,round,now):null;
         if(announcement){meta.highlights=1;meta.highlightsRevision=meta.nextId;}
         const cleared=kind===DUEL_LEDGER_KIND&&answer.entry?.delta>0&&this.duelAnnouncementsGuild===guild?wallet.duel.records[0]:null;
-        const duelNotice=cleared?{guild,user,matchId:cleared.id,characterId:cleared.characterId,wins:cleared.wins,reward:cleared.reward,occurred:now,status:'pending'}:null;
+        const duelNotice=cleared?{guild,user,name:profileName??null,matchId:cleared.id,characterId:cleared.characterId,wins:cleared.wins,reward:cleared.reward,occurred:now,status:'pending'}:null;
         // All transaction reads finish before the first write.
         if(closed){this.quota.reserve({writes:2});tx.delete(this.closedRef(guild,user));}
         if(entries.length){
@@ -375,10 +375,10 @@ export class FirestoreWalletCore {
     const wallet=this.cache.get(`${guild}:${user}`)?.wallet??await this.read(this.walletRef(guild,user));
     return duelView(wallet,this.snapshot(wallet),this.environment);
   }
-  duelAction(guild,user,action,input,{allowNew,allowPlay,makePlan}={}){
+  duelAction(guild,user,action,input,{allowNew,allowPlay,makePlan,profileName}={}){
     if(this.schemaVersion!==2)throw problem(503,'遊戲帳本尚未就緒。','DUEL_SCHEMA');
     const intent=duelIntent(action,input);
-    return this.transact(guild,user,{kind:DUEL_LEDGER_KIND,intent,allowNew,makePlan,requestId:intent.requestId,fingerprint:duelFingerprint(intent)},{compact:true,allowPlay});
+    return this.transact(guild,user,{kind:DUEL_LEDGER_KIND,intent,allowNew,makePlan,requestId:intent.requestId,fingerprint:duelFingerprint(intent)},{compact:true,allowPlay,profileName});
   }
   async findWager(guild,user,kind,requestId){
     this.validate(guild,user);this.requestId(requestId);
@@ -390,10 +390,10 @@ export class FirestoreWalletCore {
       delta:round.net,bet:round.bet,payout:round.payout}:
       {recordCode:String(entry.id),time:entry.time,before:entry.before,after:entry.after,delta:entry.delta,matchId,reason:entry.reason})};
   }
-  grant(guild,actor,user,amount,reason,requestId){
+  grant(guild,actor,user,amount,reason,requestId,recipientName){
     this.validate(guild,actor);this.validate(guild,user);this.reason(reason);this.requestId(requestId);
     if(!Number.isSafeInteger(amount)||amount<=0||amount>this.grantMax)throw problem(400,`單次發放限 1～${this.grantMax} 戲籌。`,'GRANT_AMOUNT');
-    return this.transact(guild,user,{kind:'grant',amount,actor,reason,requestId,fingerprint:JSON.stringify([actor,user,amount,reason])});
+    return this.transact(guild,user,{kind:'grant',amount,actor,reason,requestId,recipientName,fingerprint:JSON.stringify([actor,user,amount,reason])});
   }
   async reverse(guild,actor,entryId,reason,requestId){
     this.validate(guild,actor);this.reason(reason);this.requestId(requestId);

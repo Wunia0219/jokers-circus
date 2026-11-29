@@ -10,7 +10,8 @@ export async function completeDeferredCommand(interaction,wallet,{fetchImpl=fetc
   const result=await handleCommand(interaction,wallet.store,wallet.adminRoles,wallet.commandChannelIds,wallet);
   const {flags,...body}=result.data;
   const art=body.previewCard?(await import('./casino-preview-art.js')).previewArt:undefined;
-  const message=discordMessageBody(body,art);
+  const editFlags=(flags||0)&(4|32768); // Webhook edits accept only SUPPRESS_EMBEDS and IS_COMPONENTS_V2.
+  const message=discordMessageBody({content:'',...body,...(editFlags?{flags:editFlags}:{})},art);
   const url=`https://discord.com/api/v10/webhooks/${interaction.application_id}/${interaction.token}/messages/@original`;
   for(let attempt=0;attempt<3;attempt++){
     let response;

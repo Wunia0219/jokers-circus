@@ -37,7 +37,7 @@ test('entry/exit persist, duplicate requests coalesce, credits are excluded from
   const f=fixture(),id=randomUUID();await f.request('enter',id);await f.request('enter',id);
   assert.equal(f.visits.status().pending,1);assert.equal(f.reads,1);
   await f.visits.flush();assert.match(f.sent[0].payload.content,/入場.*歡迎來玩/);assert.doesNotMatch(f.sent[0].payload.content,/@everyone/);
-  assert.ok(f.sent[0].payload.content.includes(`<@${user}>`));assert.deepEqual(f.sent[0].payload.allowed_mentions,{parse:[],users:[user]});
+  assert.equal(f.sent[0].payload.content,`♠ **入場** · <@${user}>，歡迎來玩！`);assert.deepEqual(f.sent[0].payload.allowed_mentions,{parse:[],users:[user]});
   for(let i=0;i<4;i++){f.advance(45000);await f.request('heartbeat',id);}assert.equal(f.reads,1,'heartbeats never read Firestore');
   f.balance={balance:11400,net:400,rounds:3,bet:300,payout:700}; // Includes a 1000 administrator grant.
   await f.request('leave',id);await f.request('leave',id);f.advance(VISIT_CLOSE_GRACE_MS);f.restart();await f.visits.sweep();await f.visits.flush();
@@ -85,4 +85,22 @@ test('completed receipts do not exhaust daily capacity; unresolved events are ne
   f.saved.set('casino-visits',blocked);f.restart();
   assert.throws(()=>f.visits.enqueue({content:'overflow'}),e=>e.status===503);
   assert.equal(f.visits.status().pending,256);
+});
+
+test('idle maintenance drops completed announcement text and expires receipts without another visit',async()=>{
+  const f=fixture(),id=randomUUID();await f.request('enter',id);await f.visits.flush();
+  assert.equal(f.saved.get('casino-visits').events[0].payload,undefined);
+  await f.request('leave',id);
+  const data=f.saved.get('casino-visits');
+  data.visits={}; // also cover a quiet guild restored from the older payload format
+  const receipt=data.events[0];
+  receipt.payload={content:'舊名稱'};
+  data.events.push({...receipt,id:'unknown',status:'uncertain'},{...receipt,id:'queue',status:'pending'});
+  f.saved.set('casino-visits',data);f.restart();await f.visits.sweep();
+  let stored=f.saved.get('casino-visits');
+  assert.deepEqual(stored.events.map(e=>!!e.payload),[false,false,true]);
+  f.advance(86400000);await f.visits.sweep();
+  stored=f.saved.get('casino-visits');
+  assert.deepEqual(stored.events.map(e=>e.id),['queue']);
+  assert.deepEqual(stored.closed,{});
 });

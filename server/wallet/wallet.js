@@ -118,14 +118,14 @@ export class WalletStore {
     });
     return {...result,state:this.snapshot(guild,user,claimedAt)};
   });}
-  grant(guild,actor,user,amount,reason,requestId){
+  grant(guild,actor,user,amount,reason,requestId,recipientName){
     this.validate(guild,actor);this.validate(guild,user);
     if(!Number.isSafeInteger(amount)||amount<=0||amount>this.grantMax)throw problem(400,`單次發放限 1～${this.grantMax} 戲籌。`,'GRANT_AMOUNT');
     this.reason(reason);this.requestId(requestId);
     return this.tx(()=>this.once(guild,`admin:${requestId}`,JSON.stringify([actor,user,amount,reason]),()=>{
       const used=this.db.prepare("SELECT COALESCE(SUM(delta),0) total FROM ledger WHERE guild=? AND actor=? AND day=? AND kind='grant'").get(guild,actor,taipeiDay(this.clock())).total;
       if(used+amount>this.grantDaily)throw problem(409,'已超過這位管理員今日的發放額度。','GRANT_DAILY');
-      this.ensure(guild,user);return {entry:this.credit(guild,user,amount,'grant',actor,reason)};
+      this.ensure(guild,user);return {entry:this.credit(guild,user,amount,'grant',actor,reason),...(recipientName?{recipientName}:{})};
     }));
   }
   playerWallets(guild,{after='',limit=20}={}){

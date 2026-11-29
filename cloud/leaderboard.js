@@ -84,14 +84,28 @@ export class CloudLeaderboard {
           if(member?.user?.id===user)this.onConfirmedMember?.(guild,user);
           const updated=this.board.name(guild,user,checkedAt);
           if(updated!==undefined)return updated||null;
+          // A historical report may resolve a former player or an administrator.
+          // Return that display name without recreating a persistent ranking profile.
+          const current=member?.user?.id===user?member.nick||member.user.global_name||member.user.username:null;
+          if(!this.board.sql.exec('SELECT 1 FROM leaderboard_scores WHERE guild=? AND user=?',guild,user).toArray().length)return current||previous;
           if(response.status===404)this.board.remember(guild,user,previous||'',checkedAt+3600000);
           if(member?.user?.id!==user)return previous;
-          return this.board.remember(guild,user,member.nick||member.user.global_name||member.user.username||previous,checkedAt+NAME_TTL)||previous;
+          return this.board.remember(guild,user,current||previous,checkedAt+NAME_TTL)||previous;
         }catch{return previous;}
       })().finally(()=>this.names.delete(key));
       this.names.set(key,lookup);
     }
     return this.names.get(key);
+  }
+  async resolveNames(guild,users){
+    const saved=this.board.pageNames(guild,users),names=new Map();
+    // Wallet reports have up to 20 rows. Respect the existing ten-lookup limit.
+    for(let offset=0;offset<users.length;offset+=10){
+      await Promise.all(users.slice(offset,offset+10).map(async user=>{
+        names.set(user,await this.name(guild,user,saved.get(user)??null));
+      }));
+    }
+    return names;
   }
   async page(session,params){
     const query=leaderboardQuery(params),state=this.board.state();
@@ -111,10 +125,8 @@ export class CloudLeaderboard {
       if(this.pages.size>=PAGE_CACHE_LIMIT)this.pages.delete(this.pages.keys().next().value);
       this.pages.set(key,page);
     }
-    const names=this.board.pageNames(session.guild,page.rows.map(row=>row.user));
-    return {...page,rows:await Promise.all(page.rows.map(async({user,rank,amount})=>({
-      rank,amount,name:await this.name(session.guild,user,names.get(user)??null)||'Discord 名稱待同步',
-    })))};
+    const names=await this.resolveNames(session.guild,page.rows.map(row=>row.user));
+    return {...page,rows:page.rows.map(({user,rank,amount})=>({rank,amount,name:names.get(user)||'Discord 名稱待同步'}))};
   }
   work(){
     if(this.running)return this.running;

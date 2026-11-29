@@ -22,7 +22,7 @@ test('name lookup failures keep scores, confirmed absence removes all scores and
   const {board}=f,who=user(0),state=new Map(),day=86400000;
   let verifiedGuild=true,now=day,reply=Response.json({user:{id:who}}),removed=0;
   const bot={verified:true,guild,verify:async()=>{if(!verifiedGuild)throw Error('guild access lost');},request:async path=>path.endsWith('/'+who)?reply.clone():Response.json({})};
-  const store={walletRef:()=>who,read:async()=>({revision:4}),retireMember:async(g,u,revision,stillAbsent)=>{
+  const store={playerWallets:async()=>({rows:[{user:who}],next:null}),walletRef:()=>who,read:async()=>({revision:4}),retireMember:async(g,u,revision,stillAbsent)=>{
     assert.equal(u,who);assert.equal(revision,4);assert.ok(stillAbsent());
     board.apply([{guild,user:u,id:board.state().cursor+1,kind:'member_left'}]);removed++;return true;
   }};
@@ -172,9 +172,10 @@ test('one departure releases the combined changes after projection catches up',a
   assert.deepEqual(outbox(sql).map(event=>event.status),['held']);
 
   const finish=board.state().cursor+1;
-  assert.equal(board.queueDeparture({guild,user:player,start:{revision:startRevision,rounds:0}},
+  assert.equal(board.queueDeparture({guild,user:player,name:'離場當時的名稱',start:{revision:startRevision,rounds:0}},
     {revision:finish,rounds:2},time),true);
   start=undefined;
+  board.remember(guild,player,'稍後的新名稱');
   board.releaseDepartures(finish-1);
   await notices.flush();
   assert.equal(posts.length,0);
@@ -183,6 +184,7 @@ test('one departure releases the combined changes after projection catches up',a
   board.releaseDepartures(finish);
   await notices.flush();
   assert.equal(posts.length,1);
+  assert.ok(posts[0].embeds[0].description.startsWith(`<@${player}>\n`)&&!posts[0].embeds[0].footer);
   const current=board.position(guild,'all','slot',player);
   assert.ok(posts[0].embeds[0].description.includes(`老虎機　第 ${first} 名 → 第 ${current} 名`));
   assert.deepEqual(outbox(sql),[]);
@@ -349,7 +351,10 @@ test('the deployed projection backfills zero rows and preserves verified names a
   sql.exec('DELETE FROM leaderboard_scores WHERE all_slot=0');
   sql.exec('INSERT INTO leaderboard_outbox(id,payload) VALUES(1,?)','{}');
   sql.exec('DELETE FROM leaderboard_projection');
+  sql.exec('ALTER TABLE leaderboard_departures DROP COLUMN name');
+  sql.exec('INSERT INTO leaderboard_departures VALUES(?,?,?,?,?)',100,guild,user(0),1,time);
   const upgraded=new CloudLeaderboard(options);
+  assert.equal(sql.exec('SELECT name FROM leaderboard_departures WHERE id=100').one().name,null);
   await upgraded.work();
   assert.equal(upgraded.board.name(guild,user(0)),'舊版已核對');
   assert.equal(outbox(sql).length,1);
@@ -379,8 +384,33 @@ test('a verified lookup-only bot resolves past players and does not enable annou
   assert.deepEqual(first.rows.map(row=>row.name),['群內暱稱','顯示名稱','登入已核對']);
   await cloud.page(session,new URLSearchParams());
   assert.deepEqual([verifies,lookups],[1,2]);
+  const roster=Array.from({length:20},(_,i)=>user(i+10));
+  const names=await cloud.resolveNames(guild,roster);
+  assert.equal(names.size,20);
+  assert.ok(roster.every(id=>names.get(id)==='顯示名稱'));
+  assert.equal(cloud.board.pageNames(guild,roster).size,0,'looking up historical IDs must not create ranking profiles');
   assert.equal(await cloud.name(otherGuild,user(0)),null);
   assert.equal(cloud.notices,null);
+});
+
+test('maintenance expires only orphan names and obsolete membership checks',t=>{
+  const fixture=previewFixture();t.after(fixture.close);
+  const {board,sql}=fixture,now=86400000,ranked=user(0),orphan=user(40),fresh=user(41);
+  board.remember(guild,ranked,'舊的已知名稱',now);
+  board.remember(guild,orphan,'已到期',now);
+  board.remember(guild,fresh,'剛登入',now+1);
+  board.pruneOrphanNames(now);
+  assert.deepEqual([...board.pageNames(guild,[ranked,orphan,fresh]).keys()].sort(),[ranked,fresh].sort());
+
+  const cleanup=new MemberCleanup({bot:{guild},board,source:'fixture'});
+  sql.exec('CREATE TABLE cloud_state(key TEXT PRIMARY KEY,value TEXT NOT NULL)');
+  const flags=[[cleanup.key(orphan),null],[cleanup.key(fresh),{missingAt:now,revision:7}],
+    [cleanup.key('revoked:'+orphan),now-3600000],[cleanup.key('revoked:'+fresh),now-3599999],
+    [cleanup.key('scan'),{after:fresh}],['unrelated',null]];
+  for(const [key,value] of flags)sql.exec('INSERT INTO cloud_state VALUES(?,?)',key,JSON.stringify(value));
+  cleanup.pruneExpiredChecks(now);
+  const remaining=sql.exec('SELECT key FROM cloud_state').toArray().map(row=>row.key).sort();
+  assert.deepEqual(remaining,[cleanup.key(fresh),cleanup.key('revoked:'+fresh),cleanup.key('scan'),'unrelated'].sort());
 });
 
 test('member lookups honor Discord retry-after while cached login names remain available',async t=>{

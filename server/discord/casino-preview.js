@@ -28,15 +28,15 @@ export const casinoPreviewCommand = {
 const start = {net: 0, rounds: 0, bet: 0, payout: 0, balance: 1506};
 const visit = {name: '測試玩家', start};
 const wins = {big: 15, super: 48, mega: 128};
-export function casinoPreviewMessage(choice,{user}={}) {
-  const playerVisit={...visit,user};
+export function casinoPreviewMessage(choice,{user,name}={}) {
+  const playerVisit={...visit,user,name:user?name:visit.name};
   if (choice === 'enter') return visitMessage(playerVisit);
   if (choice === 'idle') return visitMessage(playerVisit, start, 'closed');
   if (choice === 'timeout-idle') return visitMessage(playerVisit, start, 'timeout');
-  if (choice === 'leaderboard-entry') return {content:'@試運者',...leaderboardNotice({user,changes:[
+  if (choice === 'leaderboard-entry') return {content:'@試運者',...leaderboardNotice({user,name:playerVisit.name,changes:[
     {period:'cycle',game:'total',previous:12,current:10},
   ]})};
-  if (choice === 'leaderboard-promotion') return {content:'@試運者',...leaderboardNotice({user,changes:[
+  if (choice === 'leaderboard-promotion') return {content:'@試運者',...leaderboardNotice({user,name:playerVisit.name,changes:[
     {period:'cycle',game:'total',previous:8,current:5},
     {period:'cycle',game:'slot',previous:6,current:2},
     {period:'all',game:'slot',previous:12,current:11},
@@ -56,7 +56,7 @@ export function casinoPreviewMessage(choice,{user}={}) {
     previewCard: {key: sample.key, description: sample.alt},
   };
   if (choice === 'grant') {
-    return grantAnnouncement({name:visit.name,user,amount:500,reason:'活動獎勵',recordCode:'測試範例'});
+    return grantAnnouncement({name:playerVisit.name,user,amount:500,reason:'活動獎勵',recordCode:'測試範例'});
   }
   if (Object.hasOwn(wins, choice)) {
     return highlightAnnouncement({name: visit.name, tier: choice, multiplier: wins[choice]});

@@ -6,7 +6,7 @@ export function highlightEvent(guild,name,round,now){
   const tier=highlightTier(round.payout,round.bet),occurred=Date.parse(round.time);
   if(!tier||!Number.isSafeInteger(round.payout)||!Number.isSafeInteger(round.bet)||!Number.isFinite(occurred)
     ||occurred>now||now-occurred>HIGHLIGHT_MAX_AGE_MS)return null;
-  return {guild,round_id:round.id,name:String(name||'玩家').slice(0,160),tier,multiplier:round.payout/round.bet,occurred,status:'pending'};
+  return {guild,round_id:round.id,name:String(name||'名稱待同步').slice(0,160),tier,multiplier:round.payout/round.bet,occurred,status:'pending'};
 }
 // Delivery leases are transient. The durable sending status and board ID are
 // enough to recover PATCH safely and quarantine an uncertain POST after restore.

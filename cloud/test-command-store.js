@@ -25,7 +25,7 @@ export class TestCommandStore{
     if(previous&&previous.fingerprint!==fingerprint)throw problem(409,'表單已用於其他操作，請重新開啟。','REQUEST_CONFLICT');
     if(!previous)this.control.set(key,{fingerprint});return {key,fingerprint,previous};
   }
-  async mutation(requestId,fingerprint,work){const request=this.request(requestId,fingerprint);if(request.previous?.result)return {...request.previous.result,duplicate:true};const value=await work(),{entry,recordCode,referenceCode}=value,result={entry,recordCode,...(referenceCode?{referenceCode}:{})};this.control.set(request.key,{fingerprint:request.fingerprint,result});return {...result,...(value.duplicate?{duplicate:true}:{})};}
+  async mutation(requestId,fingerprint,work){const request=this.request(requestId,fingerprint);if(request.previous?.result)return {...request.previous.result,duplicate:true};const value=await work(),{entry,recordCode,referenceCode}=value,result={entry,recordCode,...(value.recipientName?{recipientName:value.recipientName}:{}),...(referenceCode?{referenceCode}:{})};this.control.set(request.key,{fingerprint:request.fingerprint,result});return {...result,...(value.duplicate?{duplicate:true}:{})};}
   serial(work){const task=this.tail.then(async()=>{await this.guard();return work();});this.tail=task.catch(()=>{});return task;}
   async rpc(user,path,body){
     this.validate(GUILD,user);const player=discordTestPlayer(GUILD,user);
@@ -33,7 +33,14 @@ export class TestCommandStore{
     const result=await response.json();if(!response.ok)throw response.status<500?problem(response.status,result.error,result.code):new Error('Test player temporarily unavailable');return result;
   }
   async state(guild,user){this.validate(guild,user);await this.guard();this.register(user);return slotTestState((await this.rpc(user,'/api/playtest/state')).wallet);}
-  grant(guild,actor,user,amount,reason,requestId){this.validate(guild,actor);this.validate(guild,user);return this.serial(()=>this.mutation(requestId,['grant',actor,user,amount,reason],async()=>{this.register(user);return this.rpc(user,'/__admin/grant',{requestId,actor,amount,reason});}));}
+  grant(guild,actor,user,amount,reason,requestId,recipientName){
+    this.validate(guild,actor);this.validate(guild,user);
+    return this.serial(()=>this.mutation(requestId,['grant',actor,user,amount,reason],async()=>{
+      this.register(user);
+      const result=await this.rpc(user,'/__admin/grant',{requestId,actor,amount,reason});
+      return {...result,...(!result.duplicate&&recipientName?{recipientName}:{})};
+    }));
+  }
   reverse(guild,actor,reference,reason,requestId){
     this.validate(guild,actor);const id=record(reference);
     return this.serial(()=>this.mutation(requestId,['reverse',actor,id,reason],async()=>{const original=unpackTestEntry(await this.root.collection('testAdminLedger').doc(sequence(id)).get());

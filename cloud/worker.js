@@ -234,6 +234,11 @@ export class CircusProject extends DurableObject {
           if(r.highlights.dirty)await this.schedule(Math.max(10000,r.highlights.nextAttempt-Date.now()));
         }
         if(housekeepingDue){
+          if(r.leaderboard&&now>=(this.state.get('player-cache-maintenance-next')||0)){
+            r.leaderboard.board.pruneOrphanNames(now);
+            r.members?.pruneExpiredChecks(now);
+            this.state.set('player-cache-maintenance-next',now+86400000);
+          }
           try{await r.members?.work();}catch{console.warn('Membership verification deferred');}
           this.ctx.storage.sql.exec('DELETE FROM sessions WHERE expires<=?',now);
           this.ctx.storage.sql.exec('DELETE FROM quota_usage WHERE slot<?',now-86520000);
