@@ -31,7 +31,8 @@ export function leaderboardNotice(event,{groupPeriods=false}={}){
     image:{url:`attachment://${LEADERBOARD_RECEIPT_NAME}`},
     timestamp:event.time,
   }],leaderboardReceipt:{previous:featured.previous,current:featured.current,
-    ...(grouped?{board:`${featured.period}-${featured.game}`}:{}),description:boardDescription(featured,event.sharedPeriod)}};
+    board:`${event.sharedPeriod?'shared':featured.period}-${featured.game}`,
+    description:boardDescription(featured,event.sharedPeriod)}};
 }
 
 export class LeaderboardNotices {

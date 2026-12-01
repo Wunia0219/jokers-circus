@@ -114,11 +114,11 @@ test('timeout and leaderboard previews are private and use complete sample conte
     assert.ok(embed.description.startsWith(`名稱待同步（<@${user}>）\n`));
     assert.equal(embed.image.url,'attachment://casino-leaderboard.png');
     assert.equal(result.leaderboardReceipt.previous-result.leaderboardReceipt.current,choice==='leaderboard-entry'?2:4);
+    assert.equal(result.leaderboardReceipt.board,choice==='leaderboard-entry'?'cycle-total':'cycle-slot');
     if(choice==='leaderboard-promotion'){
       assert.deepEqual(embed.description.split('\n').slice(1),['','**月排名**',
         '總投入　第 8 名 → 第 5 名（**上升 3 名**）','老虎機　第 6 名 → 第 2 名（**上升 4 名**）',
         '','**總排名**','老虎機　第 12 名 → 第 11 名（**上升 1 名**）']);
-      assert.equal(result.leaderboardReceipt.board,'cycle-slot');
       assert.equal(result.leaderboardReceipt.description,'月排名 · 老虎機　第 6 名 → 第 2 名（上升 4 名）');
     }
     assert.doesNotMatch(JSON.stringify(result),/<@&/);

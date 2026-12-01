@@ -20,6 +20,7 @@ def pack(data):
 
 def leaderboard_board_labels():
     periods = {"cycle": "月排名", "all": "總排名"}
+    periods["shared"] = f"{periods['cycle']}／{periods['all']}"
     games = {"total": "總投入", "slot": "老虎機", "duel": "野球拳"}
     width, height = LEADERBOARD_BOARD_LAYOUT["width"], LEADERBOARD_BOARD_LAYOUT["height"]
     font = ImageFont.truetype(str(FONTS / "msjhbd.ttc"), 24)
@@ -28,7 +29,7 @@ def leaderboard_board_labels():
         for game, game_name in games.items():
             image = Image.new("RGB", (width, height), "#24171d")
             ImageDraw.Draw(image).text((width // 2, height // 2), f"{period_name} · {game_name}",
-                                       font=font, fill="#c9ad96", anchor="mm")
+                                       font=font, fill="#d0b279", anchor="mm")
             labels[f"{period}-{game}"] = pack(image.tobytes())
     return labels
 

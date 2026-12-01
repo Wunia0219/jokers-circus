@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {leaderboardQuery,LEADERBOARD_PATH} from '../server/wallet/leaderboard.js';
 import {LeaderboardNotices} from '../server/discord/leaderboard-announcement.js';
 import {CasinoBot} from '../server/discord/casino-bot.js';
+import {renderLeaderboardReceipt} from '../server/discord/casino-receipt.js';
 import {CloudLeaderboard} from '../cloud/leaderboard.js';
 import {handleFetch} from '../cloud/http-bridge.js';
 import {createActivityHandler} from '../server/http/app-handler.js';
@@ -109,10 +110,12 @@ test('rank moves each send one grouped message and only ping the configured role
   assert.ok(events.every(e=>e.sharedPeriod&&e.changes.length===2));
   assert.ok(events[0].changes.every(c=>c.previous===13&&c.current<=10));
   assert.ok(events.every(e=>e.changes.every(c=>c.previous>c.current)));
-  const posts=[];
+  const posts=[],cards=[];
   const bot=new CasinoBot({guild,channel:otherGuild,applicationId:user(0),leaderboardRoleId:role,fetchImpl:async(_,options)=>{
     const message=JSON.parse(options.body.get('payload_json'));
-    assert.equal(options.body.get('files[0]').name,'casino-leaderboard.png');
+    const card=options.body.get('files[0]');
+    assert.equal(card.name,'casino-leaderboard.png');
+    cards.push(Buffer.from(await card.arrayBuffer()));
     posts.push(message);
     return Response.json({id:user(1),channel_id:otherGuild});
   }});
@@ -129,6 +132,11 @@ test('rank moves each send one grouped message and only ping the configured role
     assert.equal(post.embeds[0].image.url,'attachment://casino-leaderboard.png');
     assert.equal(post.components[0].components[0].label,'開啟遊戲');
   }
+  for(const [index,game] of ['slot','duel'].entries()){
+    const {previous,current}=events[index].changes.find(change=>change.game===game);
+    assert.ok(cards[index].equals(renderLeaderboardReceipt({previous,current,board:`shared-${game}`})),`the largest gain is on the ${game} board`);
+    assert.ok(!cards[index].equals(renderLeaderboardReceipt({previous,current})),`the ${game} label is drawn in the attachment`);
+  }
 });
 
 test('moves outside the top ten retain both positions and post one card with the test label',async t=>{
@@ -137,10 +145,11 @@ test('moves outside the top ten retain both positions and post one card with the
   board.apply([slot(board.state().cursor+1,2100,{user:user(12)})]);
   const [event]=outbox(sql);
   assert.deepEqual(event.changes,[{period:'all',game:'total',previous:13,current:12},{period:'all',game:'slot',previous:13,current:12}]);
-  const posts=[];
+  const posts=[],cards=[];
   const bot=new CasinoBot({guild,channel:otherGuild,applicationId:user(0),leaderboardText:'@試運者',fetchImpl:async(url,options)=>{
     assert.ok(url.endsWith(`/channels/${otherGuild}/messages`));
     posts.push(JSON.parse(options.body.get('payload_json')));
+    cards.push(Buffer.from(await options.body.get('files[0]').arrayBuffer()));
     return Response.json({id:user(1),channel_id:otherGuild});
   }});
   bot.verified=true;
@@ -151,6 +160,8 @@ test('moves outside the top ten retain both positions and post one card with the
   assert.match(posts[0].embeds[0].description,new RegExp(`<@${user(12)}>.*`));
   assert.match(posts[0].embeds[0].description,/第 13 名 → 第 12 名（\*\*上升 1 名\*\*）/);
   assert.match(posts[0].attachments[0].description,/上升 1 名/);
+  assert.ok(cards[0].equals(renderLeaderboardReceipt({previous:13,current:12,board:'shared-total'})));
+  assert.ok(!cards[0].equals(renderLeaderboardReceipt({previous:13,current:12})),'the total stakes label is drawn in the attachment');
 });
 
 test('one departure releases the combined changes after projection catches up',async t=>{
