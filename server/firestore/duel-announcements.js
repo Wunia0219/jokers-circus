@@ -19,9 +19,19 @@ export class FirestoreDuelAnnouncements {
     });
   }
   save(tx,event){this.store.write(tx,this.store.root.collection('duelAnnouncements').doc(duelNoticeId(event)),event,{index:duelNoticeIndex(event)});}
-  flush(){return this.running??=(this.deliver().finally(()=>{this.running=null;}));}
+  wake(){
+    this.woken=true;
+    if(this.idle)this.nextAttempt=0;
+  }
+  flush(){
+    if(this.clock()<this.nextAttempt&&!this.running)return Promise.resolve();
+    return this.running??=this.deliver().catch(error=>{
+      this.idle=false;this.nextAttempt=Math.max(this.nextAttempt,this.clock()+30000);
+      throw error;
+    }).finally(()=>{this.running=null;});
+  }
   async deliver(){
-    if(this.clock()<this.nextAttempt)return;
+    this.woken=false;this.idle=false;
     const claim=await this.store.db.runTransaction(async tx=>{
       const [sending]=await this.rows(tx,'sending');
       if(sending){
@@ -35,7 +45,8 @@ export class FirestoreDuelAnnouncements {
       if(event.nextAttempt>this.clock())return {wait:event.nextAttempt};
       const claimed={...event,status:'sending',until:this.clock()+60000};this.save(tx,claimed);return {event:claimed};
     },{maxAttempts:3});
-    this.nextAttempt=claim.wait??this.clock()+(claim.empty?600000:1000);
+    this.idle=Boolean(claim.empty&&!this.woken);
+    this.nextAttempt=claim.wait??this.clock()+(this.idle?600000:1000);
     if(!claim.event)return;
     const event=claim.event;
     let outcome;try{outcome=await this.bot.send(duelAnnouncement(event),'duel:'+duelNoticeId(event));}catch{outcome={kind:'uncertain'};}

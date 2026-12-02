@@ -31,7 +31,10 @@ export function casinoBotSettings(env,store,{lookupOnly=false}={}){
 export class CasinoBot {
   constructor({guild,channel,applicationId,token,leaderboardRoleId=null,leaderboardText=null,textOnly=false,fetchImpl=fetch,clock=Date.now}){Object.assign(this,{guild,channel,applicationId,token,leaderboardRoleId,leaderboardText,textOnly,fetchImpl,clock});this.verified=false;this.blockedUntil=0;}
   request(path,options={}){return this.fetchImpl('https://discord.com/api/v10'+path,{...options,headers:{...options.headers,Authorization:'Bot '+this.token},signal:AbortSignal.timeout(8000),redirect:'error'});}
-  async verify(){
+  verify(){
+    return this.verification??=this.verifyDestination().finally(()=>{this.verification=null;});
+  }
+  async verifyDestination(){
     const identity=await this.request('/users/@me');const bot=identity.ok?await identity.json():null;
     if(bot?.id!==this.applicationId||bot.bot!==true)throw new Error('Bot identity mismatch');
     const response=await this.request('/channels/'+this.channel),channel=response.ok?await response.json():null;

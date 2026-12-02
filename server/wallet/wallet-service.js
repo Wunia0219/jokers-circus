@@ -4,6 +4,10 @@ import { problem } from './wallet-common.js';
 const hash = token=>createHash('sha256').update(token).digest('hex');
 export const MAX_SESSION_MS=3600000;
 const displayName=(member,user=member.user)=>member.nick||user?.global_name||user?.username;
+function checkMember(member,user){
+  if(member.user?.id!==user||member.user?.bot||member.pending)throw problem(403,'請先完成此伺服器的加入／規則驗證。');
+  return member;
+}
 export class WalletService {
   constructor(store,{fetchImpl=globalThis.fetch.bind(globalThis),clock=Date.now,sessions=new Map(),onProfile,revokedAt}={}) {Object.assign(this,{store,fetchImpl,clock,sessions,onProfile,revokedAt});}
   rememberProfile({guild,user,profile}){
@@ -18,16 +22,14 @@ export class WalletService {
     return response.json();
   }
   async member(guild,user,accessToken){
-    const member=await this.discord(`/users/@me/guilds/${guild}/member`,accessToken);
-    if(member.user?.id!==user||member.user?.bot||member.pending)throw problem(403,'請先完成此伺服器的加入／規則驗證。');
-    return member;
+    return checkMember(await this.discord(`/users/@me/guilds/${guild}/member`,accessToken),user);
   }
   async create(token,guild){
     this.store.assertGuild(guild);
     if(!String(token.scope).split(' ').includes('guilds.members.read'))throw problem(403,'請重新授權伺服器成員資格。');
-    const user=await this.discord('/users/@me',token.access_token);
+    const [user,member]=await Promise.all([this.discord('/users/@me',token.access_token),this.discord(`/users/@me/guilds/${guild}/member`,token.access_token)]);
     this.store.validate(guild,user.id);
-    const member=await this.member(guild,user.id,token.access_token);
+    checkMember(member,user.id);
     if(this.sessions.prune)this.sessions.prune(this.clock());
     else for(const [key,session] of this.sessions)if(session.expires<=this.clock())this.sessions.delete(key);
     if(this.sessions.size>=10000)throw problem(503,'登入人數已達服務容量，請稍後再試。');
@@ -42,22 +44,24 @@ export class WalletService {
   revoked(session){const cutoff=this.revokedAt?.(session.guild,session.user);return cutoff!=null&&cutoff>=(session.createdAt??0);}
   async authorize(header){
     const token=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(header||'')?.[1];
-    const session=token&&this.sessions.get(hash(token));
-    if(!session||this.revoked(session)||session.walletEpoch!==this.store.walletEpoch||session.expires<=this.clock()){if(token)this.sessions.delete(hash(token));throw problem(401,'登入已過期，請重新開啟活動。');}
+    const key=token&&hash(token);
+    const session=key&&this.sessions.get(key);
+    if(!session||this.revoked(session)||session.walletEpoch!==this.store.walletEpoch||session.expires<=this.clock()){if(key)this.sessions.delete(key);throw problem(401,'登入已過期，請重新開啟活動。');}
     this.store.assertGuild(session.guild);
     if(this.clock()-session.window>=60000){session.window=this.clock();session.count=0;}
-    session.count++;this.sessions.set(hash(token),session);
+    session.count++;this.sessions.set(key,session);
     if(session.count>120)throw problem(429,'操作過於頻繁，請稍後再試。');
-    const refreshProfile=this.clock()-session.checked>300000;
-    if(refreshProfile){
-      try{const member=await this.member(session.guild,session.user,session.accessToken);session.profile.name=displayName(member)||session.profile.name;session.checked=this.clock();}
-      catch(error){if(error.status!==503)this.sessions.delete(hash(token));throw error;}
-    }
+    if(this.clock()-session.checked<=300000)return session;
+    let member;
+    try{member=await this.member(session.guild,session.user,session.accessToken);}
+    catch(error){if(error.status!==503)this.sessions.delete(key);throw error;}
     // Another in-flight membership check may have revoked this session.
     // A late successful response must not recreate it in persistent storage.
-    if(!this.sessions.get(hash(token))||this.revoked(session)||session.expires<=this.clock())throw problem(401,'登入已過期，請重新開啟活動。');
-    this.sessions.set(hash(token),session);
-    if(refreshProfile)this.rememberProfile(session);
-    return session;
+    const current=this.sessions.get(key);
+    if(!current||this.revoked(current)||current.expires<=this.clock())throw problem(401,'登入已過期，請重新開啟活動。');
+    current.profile.name=displayName(member)||current.profile.name;current.checked=this.clock();
+    this.sessions.set(key,current);
+    this.rememberProfile(current);
+    return current;
   }
 }

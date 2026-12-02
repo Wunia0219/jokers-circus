@@ -313,6 +313,7 @@ for(const casino of [false,true])test(`real workerd persists quotas/sessions, Di
   assert.equal((await call('/api/feature/hand',{token,body:first})).data.entry.delta,0);
   assert.equal((await call('/api/feature/hand',{token,body:{...first,requestId:randomUUID()}})).data.code,'DUEL_HAND');
   const paid=await call('/api/feature/hand',{token,body:winningHand});
+  assert.equal(paid.status,200,JSON.stringify(paid.data));
   assert.equal(paid.data.entry.delta,2500);
   assert.deepEqual((await call('/api/feature/hand',{token,body:winningHand})).data.entry,paid.data.entry);
   assert.equal((await call('/api/wallet',{token})).data.state.balance,paid.data.wallet.balance);

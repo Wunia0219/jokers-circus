@@ -1,7 +1,6 @@
 import './yakyuken.css';
 import {arcadeHost} from '../../platform/arcade-session.js';
 import {ProductionDuelWallet} from './production-wallet.js';
-import {YakyukenScene} from './scene.js';
 import {duelErrorMessage} from './player-copy.js';
 
 const root=document.getElementById('yakyuken-app'),host=arcadeHost();
@@ -11,7 +10,7 @@ try{
   const activity=host.connect(window);
   loading=host.entryLoading?.(window);
   const wallet=new ProductionDuelWallet(activity.session,host.fetch);
-  await wallet.refresh();
+  const [,{YakyukenScene}]=await Promise.all([wallet.refresh(),import('./scene.js')]);
   loading?.update(20,'正在準備舞台…');
   scene=new YakyukenScene({wallet,music:host.music,onLobby:()=>host.back(window)});
   scene.activity=activity;

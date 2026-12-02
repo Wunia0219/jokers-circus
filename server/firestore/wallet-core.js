@@ -156,7 +156,7 @@ export class FirestoreWalletCore {
   }
   async casinoAccount(guild,user,start){
     this.validate(guild,user);
-    const read=async()=>{
+    const readWallet=async()=>{
       if(this.closed)throw this.safe({});
       this.quota.reserve({});
       const cached=this.cache.get(guild+':'+user),age=cached?this.clock()-cached.at:-1;
@@ -164,27 +164,28 @@ export class FirestoreWalletCore {
       // as readState. Expiry, clock rollback and invalidation force a fresh read.
       const wallet=cached&&age>=0&&age<this.stateCacheMs?cached.wallet:await this.read(this.walletRef(guild,user));
       if(!wallet||wallet.guild!==guild||wallet.user!==user||start&&start.revision<=wallet.sinceDeparture)throw problem(404,'本次造訪的錢包已不存在。','VISIT_WALLET_MISSING');
-      const result={balance:wallet.balance,...wallet.summary.game,revision:wallet.revision};
-      if(Number.isSafeInteger(start?.revision)){
-        const duel={entries:0,clears:0,bet:0,payout:0,net:0};
-        let before=wallet.revision+1;
-        while(wallet.duel&&before>start.revision+1){
-          const rows=this.schemaVersion===2?await this.queryLedger(guild,user,before,50,{category:'other',after:start.revision}):await this.history(guild,user,before);
-          if(!rows.length)break;
-          for(const entry of rows){
-            if(entry.id<=start.revision||entry.kind!==DUEL_LEDGER_KIND)continue;
-            if(entry.delta<0){duel.entries++;duel.bet-=entry.delta;}
-            if(entry.delta>0){duel.clears++;duel.payout+=entry.delta;}
-          }
-          before=rows.at(-1).id;
-        }
-        duel.net=duel.payout-duel.bet;result.duel=duel;
-      }
-      return result;
+      return wallet;
     };
-    // A departure waits for already accepted settlements. No rounds or wallet
-    // data are changed, and signup/checkin/grants never enter the game net.
-    return this.settlementQueue?this.settlementQueue.run(read):read();
+    // Capture the end revision after accepted settlements. Subsequent pages
+    // read immutable ledger entries bounded by that revision.
+    const wallet=await (this.settlementQueue?this.settlementQueue.run(readWallet):readWallet());
+    const result={balance:wallet.balance,...wallet.summary.game,revision:wallet.revision};
+    if(Number.isSafeInteger(start?.revision)){
+      const duel={entries:0,clears:0,bet:0,payout:0,net:0};
+      let before=wallet.revision+1;
+      while(wallet.duel&&before>start.revision+1){
+        const rows=this.schemaVersion===2?await this.queryLedger(guild,user,before,50,{category:'other',after:start.revision}):await this.history(guild,user,before);
+        for(const entry of rows){
+          if(entry.id<=start.revision||entry.kind!==DUEL_LEDGER_KIND)continue;
+          if(entry.delta<0){duel.entries++;duel.bet-=entry.delta;}
+          if(entry.delta>0){duel.clears++;duel.payout+=entry.delta;}
+        }
+        if(rows.length<50)break;
+        before=rows.at(-1).id;
+      }
+      duel.net=duel.payout-duel.bet;result.duel=duel;
+    }
+    return result;
   }
   async readState(guild,user){
     this.validate(guild,user);if(this.closed)throw this.safe({});

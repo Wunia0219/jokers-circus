@@ -7,8 +7,8 @@ const STEP=128,LIVE_DELAY=1000,NAME_TTL=86400000,PAGE_CACHE_LIMIT=64,RETRY_DELAY
 const sourceKey=(store,meta)=>JSON.stringify([store.settings.namespace,meta.walletEpoch??null,meta.importFingerprint??null]);
 
 export class CloudLeaderboard {
-  constructor({storage,state,vault,store,meta,quota,bot,memberBot=bot,wake,clock=Date.now,activeVisitStart=()=>null}){
-    Object.assign(this,{storage,state,vault,store,quota,memberBot,wake,clock});
+  constructor({storage,state,vault,store,meta,quota,bot,memberBot=bot,wake,defer,clock=Date.now,activeVisitStart=()=>null}){
+    Object.assign(this,{storage,state,vault,store,quota,memberBot,wake,defer,clock});
     this.pending=new Map();
     this.names=new Map();
     this.pages=new Map();
@@ -97,12 +97,16 @@ export class CloudLeaderboard {
     }
     return this.names.get(key);
   }
-  async resolveNames(guild,users){
+  async resolveNames(guild,users,{allowStale=false}={}){
     const saved=this.board.pageNames(guild,users),names=new Map();
     // Wallet reports have up to 20 rows. Respect the existing ten-lookup limit.
     for(let offset=0;offset<users.length;offset+=10){
       await Promise.all(users.slice(offset,offset+10).map(async user=>{
-        names.set(user,await this.name(guild,user,saved.get(user)??null));
+        const cached=saved.get(user)??null;
+        if(allowStale&&this.defer&&cached?.name&&cached.expires<=this.clock()){
+          names.set(user,cached.name);
+          this.defer(this.name(guild,user,cached));
+        }else names.set(user,await this.name(guild,user,cached));
       }));
     }
     return names;
@@ -125,7 +129,7 @@ export class CloudLeaderboard {
       if(this.pages.size>=PAGE_CACHE_LIMIT)this.pages.delete(this.pages.keys().next().value);
       this.pages.set(key,page);
     }
-    const names=await this.resolveNames(session.guild,page.rows.map(row=>row.user));
+    const names=await this.resolveNames(session.guild,page.rows.map(row=>row.user),{allowStale:true});
     return {...page,rows:page.rows.map(({user,rank,amount})=>({rank,amount,name:names.get(user)||'Discord 名稱待同步'}))};
   }
   work(){

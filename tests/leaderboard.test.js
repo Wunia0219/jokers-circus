@@ -424,6 +424,20 @@ test('maintenance expires only orphan names and obsolete membership checks',t=>{
   assert.deepEqual(remaining,[cleanup.key(fresh),cleanup.key('revoked:'+fresh),cleanup.key('scan'),'unrelated'].sort());
 });
 
+test('ranking pages keep a known display name while a slow Discord refresh runs',async t=>{
+  const {sql,transaction,close}=memorySql();t.after(close);
+  const pending=Promise.withResolvers(),jobs=[];
+  const cloud=new CloudLeaderboard({storage:{sql,transactionSync:transaction},state:{get:()=>null},store:{settings:{namespace:'test'}},
+    meta:{nextId:0},memberBot:{guild,verified:true,request:()=>pending.promise},wake(){},defer:job=>jobs.push(job),
+    vault:{manifest:()=>({format:2,revision:0}),rows:(_,table)=>table==='wallets'?[{guild,user:user(0)}]:[]}});
+  await cloud.work();
+  cloud.board.remember(guild,user(0),'先前的暱稱',1);
+  const session={guild,user:user(1)},query=new URLSearchParams();
+  const page=await cloud.page(session,query);assert.equal(page.rows[0].name,'先前的暱稱');assert.equal(jobs.length,1);
+  pending.resolve(Response.json({nick:'更新後的暱稱',user:{id:user(0)}}));await Promise.all(jobs);
+  assert.equal((await cloud.page(session,query)).rows[0].name,'更新後的暱稱');
+});
+
 test('member lookups honor Discord retry-after while cached login names remain available',async t=>{
   const {sql,transaction,close}=memorySql();t.after(close);
   let now=1000,requests=0;

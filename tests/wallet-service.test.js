@@ -3,6 +3,18 @@ import assert from 'node:assert/strict';
 import { WalletStore } from '../server/wallet/wallet.js';
 import { WalletService } from '../server/wallet/wallet-service.js';
 const guild='1441097301685698703',user='1561284960986599626';
+test('login overlaps the two Discord reads and rejects mismatched identities',async t=>{
+ const store=new WalletStore({guildIds:[guild]});t.after(()=>store.close());
+ const responses=new Map();
+ const service=new WalletService(store,{fetchImpl:url=>{
+   const response=Promise.withResolvers();responses.set(new URL(url).pathname,response);return response.promise;
+ }});
+ const login=service.create({access_token:'fixture',scope:'guilds.members.read',expires_in:600},guild);
+ assert.equal(responses.size,2);
+ responses.get('/api/v10/users/@me').resolve(Response.json({id:user}));
+ responses.get('/api/v10/users/@me/guilds/'+guild+'/member').resolve(Response.json({user:{id:guild}}));
+ await assert.rejects(login,{status:403});assert.equal(service.sessions.size,0);
+});
 test('sessions bind identity verified by Discord to an allowed guild, expire and recheck membership',async t=>{
  let now=Date.now(),member=true,nick='群內暱稱';
  const remembered=[];

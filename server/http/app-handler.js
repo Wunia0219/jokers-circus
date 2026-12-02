@@ -7,7 +7,7 @@ import { isLocalTestRequest } from '../testing/local-test-request.js';
 import { discordConfigurationReady } from '../discord/discord-config.js';
 import { LoginRateLimit } from './login-rate-limit.js';
 import { randomUUID } from 'node:crypto';
-import {completeDeferredCommand,validInteractionToken} from '../discord/deferred-command.js';
+import {completeDeferredCommand,deferredReply,validInteractionToken} from '../discord/deferred-command.js';
 import {deferWalletInteraction} from '../discord/discord-panel.js';
 import {securityHeaders,contentSecurityPolicy} from './security-headers.js';
 import {LEADERBOARD_PATH} from '../wallet/leaderboard.js';
@@ -103,7 +103,7 @@ export function createActivityHandler({ clientId, clientSecret, publicKey, walle
         if(!wallet)return json(res,200,privateReply(null,'過一會兒再試試。如果一直連不上，請找管理員幫忙看看。','戲籌暫時連不上','warning'));
         if(wallet.store.backend==='firestore'&&deferWalletInteraction(interaction)){
           if(!validInteractionToken(interaction.token))return json(res,400,{error:'無效的互動憑證。'});
-          json(res,200,interaction.type===3&&((interaction.message?.flags||0)&64)?{type:6}:{type:5,data:{flags:64}});
+          json(res,200,deferredReply(interaction));
           const work=completeDeferredCommand(interaction,commandWallet,{fetchImpl}).catch(()=>console.warn('Discord command reply unavailable'));
           deferredCommands.add(work);defer(work);void work.finally(()=>deferredCommands.delete(work));return;
         }

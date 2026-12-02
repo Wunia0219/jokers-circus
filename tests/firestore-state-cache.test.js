@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {FirestoreWalletCore} from '../server/firestore/wallet-core.js';
+import {SettlementQueue} from '../server/wallet/settlement-queue.js';
 
 const guild='100000000000000001',user='100000000000000002';
 const wallet=(revision,balance=10000)=>({guild,user,revision,balance,last_spin:0,claimedDay:null,milestone:false,historyRevision:0});
@@ -30,6 +31,27 @@ test('late reads return the newer local settlement and cannot replace it or rene
  h.advance(100);h.store.cacheWallet(wallet(2,10500));h.release();
  assert.equal((await pending).balance,10500);assert.equal((await h.store.readState(guild,user)).revision,2);
  h.advance(29999);await h.store.readState(guild,user);assert.equal(h.reads(),1);
+});
+
+test('a slow departure receipt observes queued settlements and lets later settlements through',async()=>{
+ const {store}=fixture(30000);
+ const queue=store.settlementQueue=new SettlementQueue();
+ const publish=revision=>store.cacheWallet({...wallet(revision),duel:{},summary:{game:{net:0,rounds:0,bet:0,payout:0}}});
+ publish(2);
+ const accepted=Promise.withResolvers(),reading=Promise.withResolvers(),page=Promise.withResolvers();
+ const earlier=queue.run(async()=>{await accepted.promise;publish(4);});
+ store.queryLedger=async(g,u,before,limit,filter)=>{
+   reading.resolve({g,u,before,limit,filter});
+   return page.promise;
+ };
+ const receipt=store.casinoAccount(guild,user,{revision:2});
+ accepted.resolve();await earlier;
+ assert.deepEqual(await reading.promise,{g:guild,u:user,before:5,limit:50,filter:{category:'other',after:2}});
+ try{await queue.run(()=>publish(5));}
+ finally{page.resolve([{id:4,kind:'duel',delta:2500}]);}
+ const result=await receipt;
+ assert.equal(result.revision,4);
+ assert.deepEqual(result.duel,{entries:0,clears:1,bet:0,payout:2500,net:2500});
 });
 
 test('in-flight old reads cannot refill a cache invalidated after an unknown transaction outcome',async()=>{

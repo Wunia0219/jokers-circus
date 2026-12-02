@@ -89,17 +89,19 @@ async function report(i,env,result,page=1){
 async function history(i,store,historyPage,target,category='r',days=0,before){
   if(!id(target)||!Object.hasOwn(categories,category)||!Object.hasOwn(periods,days))throw problem(400,'請重新選擇查詢條件。','AUDIT_FILTER');
   const [title,filter]=categories[category];let fields=[],next=null;
-  await i.players.load([target]);
-  let description=`${i.players.label(target)} · ${periods[days]}（台灣時間）`;
+  let detail='';
   let rows=[];
   if(filter==='summary'){
-    const {game}=await store.auditSummary(i.guild_id,target,days);description+='\n想看單局結果，可將分類切換為「逐局紀錄」。';
+    const [{game}]=await Promise.all([store.auditSummary(i.guild_id,target,days),i.players.load([target])]);detail='\n想看單局結果，可將分類切換為「逐局紀錄」。';
     fields=[{name:'遊玩局數',value:num(game.rounds),inline:true},{name:'總下注',value:num(game.bet),inline:true},{name:'總得獎',value:num(game.payout),inline:true},{name:'戲籌變化',value:`${game.net>=0?'+':''}${num(game.net)}`,inline:true}];
   }else{
-    const page=await store.auditHistory(i.guild_id,target,{category:filter,days,...(before?{before:integer(before)}:{})});
-    ({rows,fields,next}=await historyPage(page,i.players,(i.message?.flags&COMPONENTS_V2)?3300:5600));
-    description+=rows.length?'\n最新紀錄在上方，可切換分類與期間。':'\n這個範圍還沒有紀錄。';
-    if(filter==='checkin'){const {checkin}=await store.auditSummary(i.guild_id,target,days);description+=`\n共簽到 ${num(checkin.days)} 天，領取 ${num(checkin.total)} 戲籌。`;}
+    const [page,summary]=await Promise.all([
+      store.auditHistory(i.guild_id,target,{category:filter,days,...(before?{before:integer(before)}:{})}),
+      filter==='checkin'?store.auditSummary(i.guild_id,target,days):null,
+    ]);
+    ({rows,fields,next}=await historyPage(page,i.players,(i.message?.flags&COMPONENTS_V2)?3300:5600,target));
+    detail=rows.length?'\n最新紀錄在上方，可切換分類與期間。':'\n這個範圍還沒有紀錄。';
+    if(summary){const {checkin}=summary;detail+=`\n共簽到 ${num(checkin.days)} 天，領取 ${num(checkin.total)} 戲籌。`;}
   }
   const components=[
     select(i,'hc',[target,days],Object.entries(categories).map(([value,[name]])=>({label:name,value,default:value===category})),'紀錄分類'),
@@ -109,7 +111,7 @@ async function history(i,store,historyPage,target,category='r',days=0,before){
   const grants=rows.filter(r=>r.kind==='grant'&&!r.reversal_id);
   if(grants.length)components.push(select(i,'rv',[],grants.map(r=>({label:`${recordLabel(r)} · ${num(r.delta)} 戲籌`,value:r.recordCode||String(r.id),description:String(r.reason).slice(0,100)})),'選擇一筆發放，收回誤發戲籌'));
   if(rows.some(r=>r.kind==='reset'))components.push(row(button(i,'上次重設報表','rf')));
-  return response(i,store.environment,title,description,fields,components);
+  return response(i,store.environment,title,`${i.players.label(target)} · ${periods[days]}（台灣時間）`+detail,fields,components);
 }
 const gameModes={s:{key:'slot',name:'老虎機',options:{o:['open','開放'],m:['maintenance','維護']}},
   f:{key:'feature',name:'野球拳預告',options:{o:['open','揭曉'],h:['hidden','模糊預告']}},

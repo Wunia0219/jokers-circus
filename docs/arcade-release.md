@@ -29,7 +29,7 @@
 
 ## 正式雙遊戲發布準備
 
-1.2.0 使用 `wrangler.arcade-production.jsonc` 與 `dist-arcade-production`。排行榜沿用正式錢包、最近的有效備份及既有 SQLite Durable Object；首次開榜會在背景建立排名。離場晉升卡沿用正式遊玩頻道，通知「試運者｜Aleator」。[排行榜規則與推播](casino-announcements.md#總投入排行榜)
+1.2.1 使用 `wrangler.arcade-production.jsonc` 與 `dist-arcade-production`。排行榜沿用正式錢包、最近的有效備份及既有 SQLite Durable Object；首次開榜會在背景建立排名。離場晉升卡沿用正式遊玩頻道，通知「試運者｜Aleator」。[排行榜規則與推播](casino-announcements.md#總投入排行榜)
 
 1. 核對線上版本、`/readyz` 與 `/__ops/status` 的備份、帳本來源。確認正式 Bot 可在公告頻道發送訊息、嵌入連結、附加檔案及提及指定身分組。
 2. 使用目前已上線的素材做最後一次建置。完整 CI 也會建置同一個輸出目錄，所以下列指令依序執行。
@@ -37,7 +37,7 @@
 ```sh
 npm run verify:ci
 npm run arcade:preflight -- production-arcade --legacy <現行正式版產物目錄>
-npx wrangler versions upload --config wrangler.arcade-production.jsonc --tag 1.2.0
+npx wrangler versions upload --config wrangler.arcade-production.jsonc --tag 1.2.1
 ```
 
 3. 記錄候選版本 ID 與線上版本 ID。授權發布時執行 `npx wrangler versions deploy <候選版本ID>@100 --config wrangler.arcade-production.jsonc`。要回退時用同一指令指定前版 ID。

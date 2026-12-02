@@ -1,8 +1,7 @@
-import {Application,Assets,Container,Rectangle,Texture} from 'pixi.js';
+import {Application,Assets,Container} from 'pixi.js';
 import 'pixi.js/unsafe-eval';
 import background from '../../images/jokers-circus/circus-background.webp';
-import atlasImage from '../../images/main.webp';
-import atlas from '../../images/main.json';
+import lobbyLogo from '../../images/lobby/circus-logo.webp';
 import slotCover from '../../images/lobby/slot-cover-v2.webp';
 import teaserCover from '../../images/lobby/teaser.webp?no-inline';
 import {gameLobbyLayout} from '../ui/lobby/lobby-layout.js';
@@ -11,14 +10,13 @@ import {installPointerFeedback} from '../ui/pixi/pointer-feedback.js';
 
 export async function createArcadeLobbyView(host,signal){
   const loaded=new Set();
-  let app,logoTexture,observer,disposed=false;
+  let app,observer,disposed=false;
   const unload=urls=>Promise.allSettled(urls.map(url=>Assets.unload(url)));
   const dispose=()=>{
     if(disposed)return;
     disposed=true;
     observer?.disconnect();
     if(app?.renderer)app.destroy({removeView:true,releaseGlobalResources:true},{children:true});
-    logoTexture?.destroy();
     const urls=[...loaded];loaded.clear();
     return unload(urls);
   };
@@ -31,13 +29,11 @@ export async function createArcadeLobbyView(host,signal){
   };
   try{
     signal.throwIfAborted();
-    const resources=await Promise.allSettled([background,atlasImage,slotCover,teaserCover].map(load));
+    const resources=await Promise.allSettled([background,lobbyLogo,slotCover,teaserCover].map(load));
     const failure=resources.find(result=>result.status==='rejected');
     if(failure)throw failure.reason;
     signal.throwIfAborted();
-    const [backgroundTexture,atlasTexture,slotTexture,teaserTexture]=resources.map(result=>result.value);
-    const {x,y,w,h}=atlas.frames['logo-long.png'].frame;
-    logoTexture=new Texture({source:atlasTexture.source,frame:new Rectangle(x,y,w,h)});
+    const [backgroundTexture,logoTexture,slotTexture,teaserTexture]=resources.map(result=>result.value);
     app=new Application();
     await app.init({
       width:Math.max(1,host.clientWidth),height:Math.max(1,host.clientHeight),
@@ -67,7 +63,8 @@ export async function createArcadeLobbyView(host,signal){
       const {slot,feature}=state;
       cards=buildGameLobby(root,{width,height,layout:gameLobbyLayout(width,height),logoTexture,games:[
         {texture:slotTexture,name:'老虎機',...slot},
-        feature??{texture:teaserTexture,frameTexture:slotTexture,name:'即將揭曉',status:'即將揭曉'},
+        feature?.texture?feature:{texture:teaserTexture,frameTexture:slotTexture,name:'即將揭曉',
+          ...feature,status:feature?.status??feature?.name??'即將揭曉'},
       ]});
       app.render();
       if(focused>=0)cards[focused]._accessibleDiv?.focus({preventScroll:true});

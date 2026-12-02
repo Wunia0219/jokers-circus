@@ -1,6 +1,9 @@
 import {createCloudRuntime} from './runtime.js';
 import {cloudIdentity} from './config.js';
 import {routeDiscordInteraction} from './discord-interactions.js';
+import {handleCommand,readDiscordInteraction} from '../server/discord/commands.js';
+import {deferWalletInteraction} from '../server/discord/discord-panel.js';
+import {completeDeferredCommand,deferredReply,validInteractionToken} from '../server/discord/deferred-command.js';
 import {cloudFetch} from './fetch.js';
 import {activationPlanVerified} from './plan.js';
 import {TestDataReset} from './test-data-reset.js';
@@ -34,6 +37,7 @@ async function body(req,limit=12*1024**2){let n=0,parts=[];for await(const chunk
 
 export class CircusProject extends DurableObject {
   arcadeWatchers=new Set();
+  alarmWrites=Promise.resolve();
   constructor(ctx,env){super(ctx,env);Object.assign(this,{ctx,env});this.state=new CloudState(ctx.storage);this.quota=new CloudQuota(ctx.storage,this.state);this.active=new Set();this.opsTail=Promise.resolve();}
   track(promise){this.active.add(promise);void promise.finally(()=>this.active.delete(promise)).catch(()=>{});return promise;}
   backupStep(rt){this.backupPending ||= this.track(rt.backup.step()).finally(()=>this.backupPending=null);return this.backupPending;}
@@ -43,7 +47,15 @@ export class CircusProject extends DurableObject {
   }
   makeRuntime(){return createCloudRuntime(this);}
   ready(){const b=this.state.get('backup-status');return this.state.get('mode')==='active'&&b?.ok===true&&Date.now()-b.at<48*3600000;}
-  async schedule(delay){const now=Date.now(),due=now+delay,old=await this.ctx.storage.getAlarm();if(!old||old>due)await this.ctx.storage.setAlarm(due);}
+  schedule(delay){
+    const due=Date.now()+delay;
+    const write=this.alarmWrites.then(async()=>{
+      const old=await this.ctx.storage.getAlarm();
+      if(old===null||old>due)await this.ctx.storage.setAlarm(due);
+    });
+    this.alarmWrites=write.catch(()=>{});
+    return write;
+  }
   arcadeChanged(){
     if(!this.arcadeWatchers.size)return;
     for(const send of this.arcadeWatchers)send(true);
@@ -102,8 +114,28 @@ export class CircusProject extends DurableObject {
       duelPaths.has(url.pathname)&&arcadeStatus(this.state).feature)))return json({error:'找不到此功能。'},404);
     if(!this.ready())return json({error:'帳號戲籌正在維護，請稍後再試。'},503);
     const origin=request.headers.get('origin');if(origin&&origin!==`https://${this.env.DISCORD_CLIENT_ID}.discordsays.com`)return json({error:'不允許的來源。'},403);
+    if(url.pathname==='/api/interactions')return this.track(this.discordCommand(request));
     const run=async()=>{try{const rt=await this.runtime();if(!this.ready())return json({error:'服務正在維護。'},503);return await handleFetch(rt.handler,request);}catch(error){return json({error:'暫時無法完成請求，請沿用原請求重試。',...(error?.code==='FIRESTORE_BUDGET'?{code:error.code}:{})},503);}};
     return this.track(run());
+  }
+  async discordCommand(request){
+    if(request.method!=='POST')return json({error:'請使用 POST。'},405);
+    const loadWallet=async()=>{
+      const {wallet}=await this.runtime();
+      if(!this.ready())throw new Error('Wallet unavailable');
+      return wallet.commandEffects?{...wallet,...wallet.commandEffects}:wallet;
+    };
+    try{
+      const {interaction}=await readDiscordInteraction(request.body??[],Object.fromEntries(request.headers),this.env.DISCORD_PUBLIC_KEY,this.env.DISCORD_CLIENT_ID);
+      if(interaction.type===1)return json({type:1});
+      if(deferWalletInteraction(interaction)){
+        if(!validInteractionToken(interaction.token))return json({error:'無效的互動憑證。'},400);
+        this.ctx.waitUntil(this.track(completeDeferredCommand(interaction,null,{loadWallet,fetchImpl:cloudFetch})));
+        return json(deferredReply(interaction));
+      }
+      const wallet=await loadWallet();
+      return json(await handleCommand(interaction,wallet.store,wallet.adminRoles,wallet.commandChannelIds,wallet));
+    }catch(error){return error.walletProblem?json({error:error.message},error.status):json({error:'戲籌服務暫時無法使用。'},503);}
   }
   async admin(path,request){
     const settings=cloudIdentity(this.env);
@@ -193,31 +225,43 @@ export class CircusProject extends DurableObject {
   }
   async alarm(){if(this.state.get('mode')!=='active')return;await this.track(this.runAlarm());}
   async runAlarm(){
-    await Promise.all([this.runLeaderboardAlarm(),this.runCasinoAlarm()]);
+    await Promise.all([this.runLeaderboardAlarm(),this.runCasinoAlarm(),this.runVisitAlarm(),this.runDuelAlarm()]);
+  }
+  async runVisitAlarm(){
+    if(this.env.DISCORD_CASINO_ENABLED!=='true')return;
+    try{
+      const {visits}=await this.runtime();
+      await visits.sweep();await visits.flush();
+      await this.schedule(visits.nextDelay());
+    }catch{console.warn('Casino visit announcements deferred');await this.schedule(30000);}
   }
   async runLeaderboardAlarm(){
     if(!arcadeEnabled(this.env))return;
     try{const r=await this.runtime();await r.leaderboard?.work();}
     catch{console.warn('Leaderboard sync deferred');await this.schedule(30000);}
   }
+  async runDuelAlarm(){
+    if(this.env.DISCORD_CASINO_ENABLED!=='true')return;
+    try{
+      const {duelAnnouncements:queue}=await this.runtime();
+      if(!queue)return;
+      await queue.flush();
+      await this.schedule(Math.max(1000,queue.nextAttempt-Date.now()));
+    }catch{console.warn('Challenge announcement deferred');await this.schedule(30000);}
+  }
   async runCasinoAlarm(){
     if(this.env.DISCORD_CASINO_ENABLED!=='true')return this.runMaintenanceAlarm();
     const now=Date.now(),due=this.state.get('casino-maintenance-at')||0;
-    // Short presence deadlines must not turn ten-minute Firestore housekeeping
-    // into a per-second database poll. Notification failures never pause play.
     try{
       const r=await this.runtime();
-      if(r.duelAnnouncements&&(this.state.get('duel-announcements-dirty')||!r.duelAnnouncementsChecked||now>=due)){
-        try{await r.duelAnnouncements.flush();r.duelAnnouncementsChecked=true;this.state.set('duel-announcements-dirty',r.duelAnnouncements.nextAttempt<now+600000);
-          await this.schedule(Math.max(1000,r.duelAnnouncements.nextAttempt-Date.now()));
-        }catch{this.state.set('duel-announcements-dirty',true);await this.schedule(30000);}
-      }
-      const highlightDue=r.highlights&&(!r.casinoMaintenanceChecked||this.state.get('highlights-dirty'))&&now>=r.highlights.nextAttempt;
+      const highlightPending=r.highlights&&(!r.casinoMaintenanceChecked||this.state.get('highlights-dirty'));
+      const highlightDue=highlightPending&&now>=r.highlights.nextAttempt;
+      // An earlier visit or leaderboard alarm consumes the shared timer.
+      // Re-arm a pending highlight even when its delivery window is still closed.
+      if(highlightPending&&!highlightDue)await this.schedule(Math.max(0,r.highlights.nextAttempt-Date.now()));
       const retry=this.state.get('backup-retry');
       if(now>=due||highlightDue||this.state.get('backup-job')||retry&&now>=retry.nextAttempt){await this.runMaintenanceAlarm();r.casinoMaintenanceChecked=true;if(now>=due)this.state.set('casino-maintenance-at',now+600000);}
-      await r.visits.sweep();await r.visits.flush();
-      await this.schedule(r.visits.nextDelay());
-    }catch{console.warn('Casino visit announcements deferred');await this.schedule(30000);}
+    }catch{console.warn('Casino maintenance deferred');await this.schedule(30000);}
   }
   async runMaintenanceAlarm(){
     try{

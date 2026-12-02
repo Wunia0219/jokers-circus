@@ -46,6 +46,7 @@ export async function createCloudRuntime(project){
     memberBot:memberSettings?new CasinoBot({...memberSettings,fetchImpl:cloudFetch}):bot,
     activeVisitStart:(guild,user)=>visits?.startRevision(guild,user),
     quota:backup.store.quota,wake:delay=>project.ctx.waitUntil(project.schedule(delay).catch(()=>{})),
+    defer:work=>project.ctx.waitUntil(project.track(work)),
   }):null;
   const members=leaderboard?.memberBot?new MemberCleanup({bot:leaderboard.memberBot,store,board:leaderboard.board,state:project.state,source:leaderboard.source}):null;
   if(members){
@@ -66,6 +67,6 @@ export async function createCloudRuntime(project){
   const commandEffects=testCommands?{arcade:simpleTestCommands?null:arcade,panelPrefix:'jct',casinoPreview:true}:null;
   const wallet={store,service,visits,arcade,leaderboard,slotOpen,previewAllCG,commandEffects,commandChannelIds,notifyGrant:notices.notify.bind(notices),removeGrantNotice:notices.remove.bind(notices),retryGrantNotice:notices.retry.bind(notices),adminRoles,highlights:highlights?{enqueue:(session,id,round)=>{if(highlights.enqueue(session,id,round)){project.state.set('highlights-dirty',true);project.ctx.waitUntil(project.schedule(bot?1000:10000));}}}:null};
   const handler=createActivityHandler({fetchImpl:cloudFetch,clientId:project.env.DISCORD_CLIENT_ID,clientSecret:project.env.DISCORD_CLIENT_SECRET,publicKey:project.env.DISCORD_PUBLIC_KEY,wallet,loginLimiter:new CloudLoginLimit(project.state),defer:p=>project.ctx.waitUntil(project.track(p)),operations:{isReady:()=>project.ready(),recordRequest:()=>{}}});
-  wallet.duelAnnouncementWake=()=>{if(duelAnnouncements){project.state.set('duel-announcements-dirty',true);duelAnnouncements.nextAttempt=0;project.ctx.waitUntil(project.schedule(1000));}};
-  return {settings,store,service,highlights,duelAnnouncements,visits,backup,vault,leaderboard,members,handler};
+  wallet.duelAnnouncementWake=()=>{if(duelAnnouncements){duelAnnouncements.wake();project.ctx.waitUntil(project.schedule(1000));}};
+  return {settings,store,service,highlights,duelAnnouncements,visits,backup,vault,leaderboard,members,handler,wallet};
 }

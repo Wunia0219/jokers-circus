@@ -17,7 +17,7 @@ const musicButton=lobby.querySelector('.lobby-music');
 const leaderboard=byId('lobby-leaderboard');
 const launch=createLaunchScreen(byId('launch-screen')),music=createActivityMusic();
 const lifetime=new AbortController(),{signal}=lifetime;
-let activity,view,refreshing,lastCard,displayed,refreshTimer,state,game,gameLoading,casinoPresence;
+let activity,view,refreshing,lastCard,displayed,refreshTimer,state,game,gameLoading,casinoPresence,coverRequest;
 const timeout=setTimeout(()=>launch.fail(),45000);
 
 function updateMusic(){
@@ -92,7 +92,7 @@ function returnToLobby(){
   view.focus(lastCard);
   void refresh();
 }
-async function render(next){
+function render(next){
   if(state&&next.revision<state.revision)return;
   state=next;
   const hidden=lastCard===1&&!next.feature;
@@ -103,24 +103,27 @@ async function render(next){
       ...(hidden?{title:'即將揭曉',message:'遊戲預告已更新，請返回大廳。'}:{}),
     });
   }
-  if(displayed===next.revision)return;
+  if(displayed===next.revision&&(!next.feature||coverRequest))return;
+  displayed=next.revision;
   const slot={
     onPress:next.slot==='open'?()=>enter(ARCADE_SLOT_PATH,0):null,
     status:next.slot==='open'?undefined:'維護中',
   };
   if(!next.feature){
+    coverRequest=null;
     view.show({slot});
     featureStatus.textContent='即將揭曉';
   }else{
-    if(displayed===undefined)view.show({slot});
     const {image,title,path,mode}=next.feature;
-    const texture=await view.loadCover(image);
-    if(state.revision!==next.revision)return;
     const caption=mode==='maintenance'?'維護中':undefined;
-    view.show({slot,feature:{texture,name:title,onPress:caption?null:()=>enter(path,1),status:caption}});
+    const feature={name:title,onPress:caption?null:()=>enter(path,1),status:caption};
+    view.show({slot,feature});
     featureStatus.textContent=caption||title;
+    const request=coverRequest=view.loadCover(image);
+    request.then(texture=>{
+      if(!signal.aborted&&state.revision===next.revision)view.show({slot,feature:{...feature,texture}});
+    }).catch(()=>{if(coverRequest===request)coverRequest=null;});
   }
-  displayed=next.revision;
 }
 async function watchGame(gameSignal){
   while(!gameSignal.aborted){
@@ -132,7 +135,7 @@ async function watchGame(gameSignal){
         const next=await response.json();
         // A previous Worker version may return a snapshot for a watch request.
         if(next.revision===state.revision)await new Promise(resolve=>setTimeout(resolve,1000));
-        if(!gameSignal.aborted)await render(next);
+        if(!gameSignal.aborted)render(next);
       }
     }catch{
       if(!gameSignal.aborted)await new Promise(resolve=>setTimeout(resolve,1000));
@@ -143,7 +146,7 @@ function refresh(){
   refreshing ||= (async()=>{
     const response=await fetch('/api/arcade',{cache:'no-store',signal:AbortSignal.timeout(5000)});
     if(!response.ok)throw new Error('暫時無法確認遊戲是否開放，請再試一次。');
-    await render(await response.json());
+    render(await response.json());
     status.textContent='';
     retry.hidden=true;
     return true;
@@ -185,16 +188,27 @@ window.addEventListener('pagehide',event=>{
 retry.addEventListener('click',()=>void refresh(),{signal});
 visibility();
 
-try{
-  [activity,view]=await Promise.all([
-    connectActivity({authEnabled:true,walletEnabled:true,lockMobileOrientation:false}),
-    import('./arcade-lobby-view.js').then(({createArcadeLobbyView})=>createArcadeLobbyView(byId('lobby-stage'),signal)),
-  ]);
+async function connectLobby(){
+  activity=await connectActivity({authEnabled:true,walletEnabled:true,lockMobileOrientation:false});
+  signal.throwIfAborted();
   if(!activity.session||!['production','test'].includes(activity.session.environment)||activity.session.discordTest)
     throw new Error('此入口需要 Discord 活動登入。');
   const host=createArcadeHost(activity,
     ()=>authenticateActivity(activity.sdk,import.meta.env.VITE_DISCORD_CLIENT_ID,fetch,true),frame,music.controls,
     {entryLoading:()=>gameLoading,onMaintenance:()=>void refresh()});
+  // Capture the ledger starting point while the lobby artwork is still loading.
+  if(activity.session.casinoNotifications)casinoPresence=createCasinoPresence(activity.session,{fetchImpl:host.fetch});
+  return {host,entry:casinoPresence?.start()};
+}
+
+try{
+  const [connection,lobbyView]=await Promise.all([
+    connectLobby(),
+    import('./arcade-lobby-view.js').then(({createArcadeLobbyView})=>createArcadeLobbyView(byId('lobby-stage'),signal)),
+  ]);
+  signal.throwIfAborted();
+  view=lobbyView;
+  const {host,entry}=connection;
   leaderboard.addEventListener('click',async()=>{
     try{
       const {openLeaderboard}=await import('./leaderboard-dialog.js');
@@ -207,12 +221,8 @@ try{
     }catch{status.textContent='排行榜暫時無法開啟，請再試一次。';}
   },{signal});
   Object.defineProperty(window,'__circusArcade',{value:host});
-  if(!await refresh())throw new Error('無法取得遊戲入口狀態。');
-  // Establish the ledger starting point before either child can accept a wager.
-  if(!signal.aborted&&activity.session.casinoNotifications){
-    casinoPresence=createCasinoPresence(activity.session,{fetchImpl:host.fetch});
-    await casinoPresence.start();
-  }
+  view.show({slot:{status:'連線中'}});
+  await Promise.all([refresh(),entry]);
   clearTimeout(timeout);
   if(await launch.finish()){
     lobby.inert=false;

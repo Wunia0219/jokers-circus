@@ -1,6 +1,6 @@
 {
   "name": "luna-arcade-preview",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "type": "module",
   "scripts": {

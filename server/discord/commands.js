@@ -149,20 +149,23 @@ export async function handleCommand(interaction, store, adminRoles=[],commandCha
       const labels={rewards:'發放與收回',checkin:'週簽到',summary:'遊戲摘要',game:'遊戲明細',all:'全部戲籌紀錄'};
       if(!Object.hasOwn(labels,category))throw problem(400,'無效的紀錄分類。','AUDIT_FILTER');
       const period=days===0?'全部期間':days===1?'今天':`近 ${days} 天`;
-      await players.load([target]);
-      let description=`${players.label(target)} · ${period}（台灣時間）`;
+      const heading=()=>`${players.label(target)} · ${period}（台灣時間）`;
       if(category==='summary'){
         if(args['早於編號']!==undefined)throw problem(400,'遊戲摘要不使用早於編號，請改選遊戲明細查詢逐局紀錄。','SUMMARY_CURSOR');
-        const {game}=await store.auditSummary(guild,target,days);
-        return reply(description+`\n${game.rounds?`這段時間一共玩了 ${number(game.rounds)} 局。`:'這段時間還沒玩過，之後的紀錄會放在這裡。'}\n想看每一局，把「分類」改成「遊戲明細」就好。`,'遊戲摘要','info',[
+        const [{game}]=await Promise.all([store.auditSummary(guild,target,days),players.load([target])]);
+        return reply(heading()+`\n${game.rounds?`這段時間一共玩了 ${number(game.rounds)} 局。`:'這段時間還沒玩過，之後的紀錄會放在這裡。'}\n想看每一局，把「分類」改成「遊戲明細」就好。`,'遊戲摘要','info',[
           {name:'遊戲局數',value:number(game.rounds),inline:true},{name:'總下注',value:number(game.bet),inline:true},
           {name:'總得獎',value:number(game.payout),inline:true},{name:'戲籌變化',value:signed(game.net),inline:true},
         ]);
       }
-      const page=await store.auditHistory(guild,target,{category,days,before:args['早於編號']});
-      const {rows,fields,next}=await historyPage(page,players);
+      const [page,summary]=await Promise.all([
+        store.auditHistory(guild,target,{category,days,before:args['早於編號']}),
+        category==='checkin'?store.auditSummary(guild,target,days):null,
+      ]);
+      const {rows,fields,next}=await historyPage(page,players,undefined,target);
+      let description=heading();
       if(category==='checkin'){
-        const {checkin}=await store.auditSummary(guild,target,days);
+        const {checkin}=summary;
         description+=`\n這段時間簽到 ${number(checkin.days)} 天，共領了 ${number(checkin.total)} 戲籌。`;
       }
       const empty={rewards:'還沒有發放或收回的紀錄。',checkin:'這段時間還沒有簽到紀錄。',game:'這位玩家在這段時間還沒玩過。',all:'這段時間還沒有戲籌變動。'};
@@ -193,8 +196,8 @@ const number=value=>value.toLocaleString('en-US');
 const signed=value=>`${value>=0?'+':''}${number(value)}`;
 const taipeiTime=value=>new Date(Date.parse(value)+8*3600000).toISOString().slice(0,19).replace('T',' ')+'（台灣時間）';
 const escapeText=value=>String(value).replace(/@/g,'＠').replace(/[\\`*_{}\[\]()<>~|#]/g,'\\$&');
-async function historyPage(page,players,budget=5600){
-  await players.load(page.rows.map(row=>row.actor));
+async function historyPage(page,players,budget=5600,target){
+  await players.load([target,...page.rows.map(row=>row.actor)]);
   const fields=[];
   // Discord allows 6,000 characters across the embed. Reserve 400 for the
   // title, selected player, period, pagination instructions, author and footer.

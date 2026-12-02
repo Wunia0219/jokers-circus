@@ -102,6 +102,7 @@ async function closeVisit(page){
 const spinAccepted=Promise.withResolvers(),releaseSpin=Promise.withResolvers();
 const secondSpinAccepted=Promise.withResolvers(),releaseSecondSpin=Promise.withResolvers();
 const featureStateRequested=Promise.withResolvers(),releaseFeatureState=Promise.withResolvers();
+const releaseCover=Promise.withResolvers();
 let spins=0,featureRequests=0;
 const server=createServer(async(req,res)=>{
   const url=new URL(req.url,origin);
@@ -350,13 +351,20 @@ try{
   await game.locator('#spin:enabled').waitFor({timeout:45000});
   await game.getByRole('button',{name:'返回遊戲大廳',exact:true}).tap();
   await slotCard.waitFor();
+  const coverRequested=page.waitForRequest(origin+'/arcade/feature/cover.webp');
+  await page.route(origin+'/arcade/feature/cover.webp',async route=>{
+    await releaseCover.promise;
+    await route.continue();
+  });
   setMode({feature:'open'});
   await lobby.locator('body').evaluate(()=>dispatchEvent(new Event('focus')));
+  await coverRequested;
   await featureCard.waitFor();
   assert.equal(await lobby.locator('#feature-status').textContent(),'野球拳');
   assert.match(await (await page.request.get(origin+oldFeature)).text(),/retained old game bundle/);
   await featureCard.tap();
   await featureStateRequested.promise;
+  releaseCover.resolve();
   await lobby.getByRole('progressbar',{name:'遊戲載入進度',exact:true}).waitFor();
   assert.equal(await game.getByText('正在準備野球拳…',{exact:true}).count(),0);
   assert.equal(await game.locator('#yakyuken-app').textContent(),'');
@@ -454,6 +462,7 @@ try{
     testDownloadIsolated:true,loginFailureCleanup:true,liveMaintenance:true,interruptedSpinRecovered:true},null,2)+'\n');
   console.log('Arcade rollout, branded loading, live maintenance and original spin recovery verified.');
 }finally{
+  releaseCover.resolve();
   releaseLobbyEntry.resolve();
   releaseSpin.resolve();
   releaseSecondSpin.resolve();

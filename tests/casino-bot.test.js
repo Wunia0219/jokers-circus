@@ -31,6 +31,14 @@ test('bot REST posts individual wins and pings only the verified recipient',asyn
   const last=JSON.parse(f.calls.at(-1).options.body);assert.deepEqual(last.allowed_mentions,{parse:[],users:[recipient]});
   assert.equal(last.components,undefined);
 });
+test('simultaneous notifications share verification and retain separate deliveries',async()=>{
+  const {bot,calls}=fixture();
+  const results=await Promise.all(['one','two'].map(id=>bot.send({content:id},id)));
+  assert.deepEqual(results.map(r=>r.kind),['sent','sent']);
+  assert.equal(calls.filter(c=>c.url.endsWith('/users/@me')).length,1);
+  assert.equal(calls.filter(c=>c.url.endsWith('/channels/'+channel)).length,1);
+  assert.equal(calls.filter(c=>c.options.method==='POST').length,2);
+});
 test('wrong bot or guild never receives a message',async()=>{
   for(const options of [{identity:'100000000000000008'},{destination:'100000000000000009'}]){
     const f=fixture(options);assert.equal((await f.bot.send({content:'test'},'one')).kind,'retry');assert.equal(f.calls.some(c=>c.options.method==='POST'),false);

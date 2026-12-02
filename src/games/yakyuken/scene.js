@@ -2,8 +2,8 @@ import {Application,Assets,Container,Graphics,Rectangle,Sprite,Texture,UPDATE_PR
 import 'pixi.js/unsafe-eval';
 import 'pixi.js/prepare';
 import backgroundUrl from '../../../images/jokers-circus/circus-background.webp';
-import mainUrl from '../../../images/main.webp';
-import mainAtlas from '../../../images/main.json';
+import logoUrl from '../../../images/lobby/circus-logo.webp';
+import entryLogoUrl from '../../../images/lobby/circus-logo-short.webp';
 import {CHARACTER_ART,CHARACTER_INTROS} from './assets.js';
 import {CG_ART} from './cg-catalog.js';
 import {CARD_ART,CARD_CANVAS} from './card-assets.js';
@@ -108,7 +108,7 @@ export class YakyukenScene {
     const loading = label('正在準備舞台…',13,PALETTE.gold);
     loading.visible=!lobbyArrival&&!this.onLobby;
     loading.position.set(this.app.screen.width/2,this.app.screen.height/2);this.app.stage.addChild(loading);this.app.render();
-    const resources = await Promise.allSettled([backgroundUrl,CHARACTER_ART.dealer[0],mainUrl,...LOBBY_COVERS.map(art=>art.url)].map(async url => {
+    const resources = await Promise.allSettled([backgroundUrl,CHARACTER_ART.dealer[0],logoUrl,entryLogoUrl,...LOBBY_COVERS.map(art=>art.url)].map(async url => {
       const texture = await Assets.load(url);this.loaded.add(url);return texture;
     }));
     if(this.disposed){await this.unload();return;}
@@ -124,11 +124,9 @@ export class YakyukenScene {
     this.backgroundTexture = resources[0].value;
     this.artTextures=Object.fromEntries(Object.keys(CHARACTER_ART).map(id=>[id,[]]));
     this.artTextures.dealer[0]=resources[1].value;
-    this.lobbyTextures = resources.slice(3).map(value=>value.value);
-    const f=mainAtlas.frames['logo-long.png'].frame;
-    this.logoTexture=new Texture({source:resources[2].value.source,frame:new Rectangle(f.x,f.y,f.w,f.h)});
-    const short=mainAtlas.frames['logo-short.png'].frame;
-    this.entryLogoTexture=new Texture({source:resources[2].value.source,frame:new Rectangle(short.x,short.y,short.w,short.h)});
+    this.logoTexture=resources[2].value;
+    this.entryLogoTexture=resources[3].value;
+    this.lobbyTextures = resources.slice(4).map(value=>value.value);
     this.media = matchMedia('(prefers-reduced-motion: reduce)');this.motion.reduced = this.media.matches;
     this.media.addEventListener('change',() => {this.motion.reduced = this.media.matches || !!this.reducePreference;if(this.motion.reduced){this.motion.finish();this.wardrobe?.finish();}if(this.entryOverlay?.motion){this.entryOverlay.motion.reduced=this.motion.reduced;if(this.motion.reduced)this.entryOverlay.motion.finish();}},{signal:this.abort.signal});
     this.app.ticker.maxFPS = 60;
@@ -623,7 +621,6 @@ export class YakyukenScene {
     this.entryGradients?.forEach(gradient=>gradient.destroy());this.entryGradients=null;
     this.wardrobeGradients?.forEach(gradient=>gradient.destroy());this.wardrobeGradients=null;
     this.portraitGradient?.destroy();this.portraitGradient=null;
-    this.logoTexture?.destroy();this.entryLogoTexture?.destroy();
     this.avatarTexture?.destroy(true);this.avatarTexture=null;this.renderAvatar=null;
     Object.values(this.cardTextures).forEach(texture=>texture.destroy());this.cardTextures={};await this.unload();
   }
