@@ -35,7 +35,7 @@ test('a duel award arriving during an empty scan wakes the queue and respects a 
   const queue=new FirestoreDuelAnnouncements({db:{runTransaction:work=>work({})}},{bot:{},clock:()=>now});
   queue.rows=async(tx,status)=>{
     if(status==='sending')return [];
-    if(++scans===1){entered.resolve();return empty.promise;}
+    if(!tx&&++scans===1){entered.resolve();return empty.promise;}
     return [{occurred:now,nextAttempt:90000}];
   };
   const first=queue.flush();
@@ -67,7 +67,8 @@ test('a signed private command is acknowledged while the cold wallet is still lo
 
 test('frequent alarms do not repeat a failed outbox scan during its recovery delay',async()=>{
   let now=5000,calls=0;
-  const queue=new FirestoreDuelAnnouncements({db:{async runTransaction(){calls++;throw Error('offline');}}},{bot:{},clock:()=>now});
+  const queue=new FirestoreDuelAnnouncements({},{bot:{},clock:()=>now});
+  queue.rows=async()=>{calls++;throw Error('offline');};
   await assert.rejects(queue.flush(),/offline/);
   queue.wake();now+=1000;await queue.flush();assert.equal(calls,1);
   now+=29000;await assert.rejects(queue.flush(),/offline/);assert.equal(calls,2);

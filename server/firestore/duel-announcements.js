@@ -11,7 +11,8 @@ export class FirestoreDuelAnnouncements {
   constructor(store,{bot,clock=Date.now}){Object.assign(this,{store,bot,clock});this.nextAttempt=0;this.running=null;}
   async rows(tx,status){
     const prefix=`${this.bot.guild}:${status}:`;this.store.quota.reserve({reads:6});
-    const result=await tx.get(this.store.root.collection('duelAnnouncements').where('queueKey','>=',prefix).where('queueKey','<',prefix+'\uf8ff').orderBy('queueKey').limit(1));
+    const query=this.store.root.collection('duelAnnouncements').where('queueKey','>=',prefix).where('queueKey','<',prefix+'\uf8ff').orderBy('queueKey').limit(1);
+    const result=tx?await tx.get(query):await query.get();
     return result.docs.map(doc=>{
       const event=JSON.parse(doc.get('json'));
       if(event.guild!==this.bot.guild||event.status!==status||doc.id!==duelNoticeId(event)||doc.get('queueKey')!==duelNoticeIndex(event).queueKey||!Number.isSafeInteger(event.occurred))throw new Error('Invalid challenge outbox');
@@ -30,9 +31,11 @@ export class FirestoreDuelAnnouncements {
       throw error;
     }).finally(()=>{this.running=null;});
   }
-  async deliver(){
-    this.woken=false;this.idle=false;
-    const claim=await this.store.db.runTransaction(async tx=>{
+  async claim(){
+    // A cold worker can disappear during an empty scan. Holding a write
+    // transaction over that range can block the first award that inserts into it.
+    if(!(await this.rows(null,'sending')).length&&!(await this.rows(null,'pending')).length)return {empty:true};
+    return this.store.db.runTransaction(async tx=>{
       const [sending]=await this.rows(tx,'sending');
       if(sending){
         if(sending.until>this.clock())return {wait:sending.until};
@@ -45,6 +48,10 @@ export class FirestoreDuelAnnouncements {
       if(event.nextAttempt>this.clock())return {wait:event.nextAttempt};
       const claimed={...event,status:'sending',until:this.clock()+60000};this.save(tx,claimed);return {event:claimed};
     },{maxAttempts:3});
+  }
+  async deliver(){
+    this.woken=false;this.idle=false;
+    const claim=await this.claim();
     this.idle=Boolean(claim.empty&&!this.woken);
     this.nextAttempt=claim.wait??this.clock()+(this.idle?600000:1000);
     if(!claim.event)return;

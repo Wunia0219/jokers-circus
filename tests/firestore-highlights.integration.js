@@ -254,6 +254,32 @@ test('challenge award atomically queues one real card; visit totals exclude chec
   await new FirestoreDuelAnnouncements(h.s,{bot,clock:()=>now+1000}).flush();assert.equal(calls,2);
 });
 
+test('a suspended empty announcement scan does not lock the first challenge payout',async t=>{
+  const h=await fixture(t);h.s.duelAnnouncementsGuild=guild;
+  const matchId=randomUUID();
+  await h.s.duelAction(guild,user,'begin',{requestId:matchId,characterId:'dealer'},{allowNew:()=>true,makePlan:()=>['win','win']});
+  const hand=handIndex=>({matchId,handIndex,move:'rock',requestId:randomUUID()});
+  await h.s.duelAction(guild,user,'hand',hand(0));
+  const scanned=Promise.withResolvers(),resume=Promise.withResolvers();
+  const queue=new FirestoreDuelAnnouncements(h.s,{bot:{guild}});
+  const rows=queue.rows.bind(queue);
+  queue.rows=async(tx,status)=>{
+    const result=await rows(tx,status);
+    if(status==='pending'&&!result.length){scanned.resolve(tx);await resume.promise;}
+    return result;
+  };
+  const scan=queue.flush();
+  try{
+    const tx=await Promise.race([scanned.promise,scan.then(()=>{throw Error('Expected pending scan');})]);
+    assert.equal(tx,null,'a suspended worker must not leave a transaction holding the pending range');
+    const finalHand=hand(1),paid=await h.s.duelAction(guild,user,'hand',finalHand);
+    assert.equal(paid.entry.delta,2500);
+    assert.equal((await h.s.duelAction(guild,user,'hand',finalHand)).duplicate,true);
+    queue.wake();
+  }finally{resume.resolve();await scan;}
+  assert.equal(queue.idle,false);
+});
+
 test('all five challenge clears queue only after committed final hands and deliver once across restart/replay',async t=>{
   const h=await fixture(t);h.s.duelAnnouncementsGuild=guild;
   const messages=[],matches=[],expectedKeys=['clear-dealer','clear-youran','clear-xiache','clear-selo','clear-wanshi'];
