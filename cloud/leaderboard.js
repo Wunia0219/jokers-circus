@@ -149,12 +149,22 @@ export class CloudLeaderboard {
   async step(){
     let snapshot=this.board.state();
     if(!snapshot.seeded){
+      if(this.state.get('compact:primary')){
+        const s=this.compactCopies.latest();
+        if(!s||s.revision>this.target||s.upstreamImportFingerprint!==JSON.parse(this.source)[2]||s.sourceEpoch!==JSON.parse(this.source)[1])throw Error('Incompatible leaderboard baseline');
+        this.storage.transactionSync(()=>{
+          for(const p of s.players){const a=p.scores;this.board.sql.exec('INSERT INTO leaderboard_scores VALUES(?,?,?,?,?,?)',p.guild,p.user,a.slot,a.duel,a.cycleSlot,a.cycleDuel);}
+          for(const c of s.cycles)this.board.sql.exec('INSERT INTO leaderboard_cycles VALUES(?,?,?)',c.guild,c.id,c.time);
+          this.board.sql.exec('UPDATE leaderboard_state SET cursor=?,seeded=1 WHERE id=1',s.revision);
+        });
+      }else{
       const generation=this.state.get('backup-latest'),manifest=this.vault.manifest(generation);
       const through=Math.min(manifest.revision,snapshot.quietThrough);
       const tables=manifest.format===2?null:this.vault.load(generation).tables;
       const rows=tables?tables.ledger.sort((a,b)=>a.id-b.id):this.vault.rows(generation,'ledger');
       const wallets=tables?tables.wallets:this.vault.rows(generation,'wallets');
       this.board.seed(rows,through,wallets);
+      }
       snapshot=this.board.state();
     }
     if(snapshot.cursor<this.target){

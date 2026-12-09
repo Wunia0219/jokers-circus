@@ -112,7 +112,7 @@ export class CasinoVisits {
       if(!visit){
         if(Object.keys(this.data.visits).length>=128)throw problem(503,'公告連線數已達上限，遊戲仍可使用。');
         const start=account(await this.readAccount(session.guild,session.user));
-        visit={guild:session.guild,user:session.user,name:String(session.profile?.name||'名稱待同步').slice(0,160),start,leases:{},closing:0};
+        visit={guild:session.guild,user:session.user,name:String(session.profile?.name||'名稱待同步').slice(0,160),start,started:now,leases:{},closing:0};
         this.enqueue(visitMessage(visit));this.data.visits[key]=visit;
       }
       // Expired instances cannot keep a disconnected tab alive indefinitely.

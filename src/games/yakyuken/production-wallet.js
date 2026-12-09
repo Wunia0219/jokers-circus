@@ -1,3 +1,4 @@
+import {recoveryRequest} from '../../platform/recovery-request.js';
 import {canUnlockPose} from './characters.js';
 
 const taipeiDay=()=>new Date(Date.now()+8*3600000).toISOString().slice(0,10);
@@ -76,7 +77,7 @@ export class ProductionDuelWallet {
   act(action,body={}){
     if(this.pending&&(this.pending.action!==action||Object.entries(body).some(([key,value])=>this.pending.body[key]!==value)))
       throw new Error('請先確認剛才的結果，再繼續遊戲。');
-    this.pending ||= {action,body:{...body,requestId:crypto.randomUUID()}};
+    this.pending ||= {action,body:{...body,requestId:recoveryRequest(this.epoch,crypto.randomUUID())}};
     this.persist();
     return this.sendPending();
   }

@@ -467,7 +467,10 @@ try{
   releaseSpin.resolve();
   releaseSecondSpin.resolve();
   releaseFeatureState.resolve();
+  // A discarded frame may still hold a long poll. Stop accepting requests and
+  // release its socket before waiting for the browser transport to close.
+  const stopped=new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});
   await browser?.close();
-  await new Promise(resolve=>server.close(resolve));
+  await stopped;
   wallet.close();
 }

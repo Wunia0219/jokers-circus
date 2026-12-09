@@ -200,7 +200,7 @@ export function createActivityHandler({ clientId, clientSecret, publicKey, walle
         }
         if(path==='/api/ledger')return json(res,200,{entries:await wallet.store.history(guild,user,Number(new URL(req.url,'http://localhost').searchParams.get('before')||Number.MAX_SAFE_INTEGER))});
         const body=await readJson(req);
-        if(path==='/api/checkin')return json(res,200,await wallet.store.checkin(guild,user,view));
+        if(path==='/api/checkin')return json(res,200,await wallet.store.checkin(guild,user,{...view,day:body?.day}));
         const result=await wallet.store.spin(guild,user,body?.bet,body?.requestId,{...view,profileName:session.profile?.name,
           allowSpin:wallet.slotOpen??(wallet.arcade?()=>wallet.arcade.read().slot==='open':undefined)});
         try { wallet.highlights?.enqueue(session,result.round.id,result.round); }

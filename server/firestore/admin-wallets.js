@@ -1,3 +1,4 @@
+import {freshAfterRestore} from '../wallet/recovery-requests.js';
 import {createHash} from 'node:crypto';
 import {problem,taipeiDay} from '../wallet/wallet-common.js';
 import {ledgerIndex,decodeHistory} from './schema.js';
@@ -74,6 +75,7 @@ export const firestoreAdminWallets={
       const result=await this.db.runTransaction(async tx=>{
         const [meta,existing]=await this.readMany([this.meta,opRef],tx);this.checkMeta(meta);
         if(existing){if(existing.fingerprint!==fingerprint)throw problem(409,'此請求編號已用於其他操作。','REQUEST_CONFLICT');return {...await this.readResetResult(existing.result,{tx,guild}),duplicate:true,wallets:[]};}
+        freshAfterRestore(meta,'reset',requestId);
         const limit=this.schemaVersion===1?60:RESET_WALLET_LIMIT;
         this.quota.reserve({reads:6*(limit+1)});
         const page=await tx.get(guildQuery(this,guild).limit(limit+1)),wallets=page.docs.map(unpack);

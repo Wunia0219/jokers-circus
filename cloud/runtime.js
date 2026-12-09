@@ -1,4 +1,6 @@
 import {FirestoreWalletCore} from '../server/firestore/wallet-core.js';
+import {rememberVisit,visitKey} from './compact-visits.js';
+import {CompactCopies,compactSourceFor} from './compact-copies.js';
 import {FirestoreHighlights} from '../server/firestore/highlights-core.js';
 import {SettlementQueue} from '../server/wallet/settlement-queue.js';
 import {WalletService} from '../server/wallet/wallet-service.js';
@@ -37,6 +39,13 @@ export async function createCloudRuntime(project){
   const duelAnnouncements=bot?new FirestoreDuelAnnouncements(highlights.store,{bot}):null;
   if(bot)store.duelAnnouncementsGuild=bot.guild;
   const backup=new CloudBackup(new FirestoreWalletCore(settings,{...options,db:transport(),quota:new CloudQuota(project.ctx.storage,project.state,{scope:'maintenance'})}),project.state,vault);
+  const copies=new CompactCopies(project.ctx.storage,project.state,sealer,{environment:settings.environment,projectId:settings.projectId,namespace:settings.namespace});
+  const compactSource=compactSourceFor(backup.store);
+  let compactDaily;
+  if(settings.environment==='test'&&project.env.COMPACT_BACKUP_SHADOW==='true'){
+    const source=compactSource;let running;
+    compactDaily=()=>running??=copies.daily(source).finally(()=>{running=null;});
+  }
   const commandChannelIds=commandChannels(project.env);
   const notices=new GrantNotifications({bot,commandChannelIds,state:project.state});
   const arcade=arcadeEnabled(project.env)&&store.schemaVersion===2?arcadeControls(project,store):null;
@@ -48,15 +57,22 @@ export async function createCloudRuntime(project){
     quota:backup.store.quota,wake:delay=>project.ctx.waitUntil(project.schedule(delay).catch(()=>{})),
     defer:work=>project.ctx.waitUntil(project.track(work)),
   }):null;
+  if(leaderboard)leaderboard.compactCopies=copies;
   const members=leaderboard?.memberBot?new MemberCleanup({bot:leaderboard.memberBot,store,board:leaderboard.board,state:project.state,source:leaderboard.source}):null;
   if(members){
     leaderboard.onConfirmedMember=(guild,user)=>members.confirmed(guild,user);
     store.confirmMember=async(guild,user)=>await members.membership(guild,user)==='present';
   }
   const visits=bot?new CasinoVisits({state:project.state,bot,readAccount:(guild,user,start)=>store.casinoAccount(guild,user,start),
-    onFinish:(visit,end,time)=>leaderboard?.queueDeparture(visit,end,time),transaction:work=>project.ctx.storage.transactionSync(work),
+    onFinish:(visit,end,time)=>{
+      rememberVisit(project.state,visit,end,time);
+      return leaderboard?.queueDeparture(visit,end,time);
+    },transaction:work=>project.ctx.storage.transactionSync(work),
     wake:()=>project.ctx.waitUntil(project.schedule(1000)),warn:message=>console.warn(message)}):null;
-  if(leaderboard)store.onLedgerCommit=entries=>leaderboard.commit(entries);
+  store.onLedgerCommit=entries=>{
+    for(const entry of entries)if(entry.kind==='member_left')project.state.delete(visitKey(entry.guild,entry.user));
+    leaderboard?.commit(entries);
+  };
   const service=new WalletService(store,{fetchImpl:cloudFetch,sessions:new CloudSessions(project.ctx.storage,sealer),onProfile:session=>{members?.confirmed(session.guild,session.user);leaderboard?.remember(session);},
     revokedAt:members?.revokedAt.bind(members)});
   const slotOpen=arcade||operatorEnabled(project.env)?()=>readArcade(project.state).slot==='open':undefined;
@@ -68,5 +84,5 @@ export async function createCloudRuntime(project){
   const wallet={store,service,visits,arcade,leaderboard,slotOpen,previewAllCG,commandEffects,commandChannelIds,notifyGrant:notices.notify.bind(notices),removeGrantNotice:notices.remove.bind(notices),retryGrantNotice:notices.retry.bind(notices),adminRoles,highlights:highlights?{enqueue:(session,id,round)=>{if(highlights.enqueue(session,id,round)){project.state.set('highlights-dirty',true);project.ctx.waitUntil(project.schedule(bot?1000:10000));}}}:null};
   const handler=createActivityHandler({fetchImpl:cloudFetch,clientId:project.env.DISCORD_CLIENT_ID,clientSecret:project.env.DISCORD_CLIENT_SECRET,publicKey:project.env.DISCORD_PUBLIC_KEY,wallet,loginLimiter:new CloudLoginLimit(project.state),defer:p=>project.ctx.waitUntil(project.track(p)),operations:{isReady:()=>project.ready(),recordRequest:()=>{}}});
   wallet.duelAnnouncementWake=()=>{if(duelAnnouncements){duelAnnouncements.wake();project.ctx.waitUntil(project.schedule(1000));}};
-  return {settings,store,service,highlights,duelAnnouncements,visits,backup,vault,leaderboard,members,handler,wallet};
+  return {settings,store,service,highlights,duelAnnouncements,visits,backup,compactDaily,copies,compactSource,vault,leaderboard,members,handler,wallet};
 }

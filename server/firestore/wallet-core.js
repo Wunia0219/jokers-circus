@@ -1,3 +1,4 @@
+import {freshAfterRestore} from '../wallet/recovery-requests.js';
 import {randomInt,randomUUID,createHash} from 'node:crypto';
 import {BETS,roundFromStops,REEL_STRIPS} from '../../src/game/index.js';
 import {walletValidation,problem,taipeiDay,nextCheckin} from '../wallet/wallet-common.js';
@@ -169,21 +170,23 @@ export class FirestoreWalletCore {
     // Capture the end revision after accepted settlements. Subsequent pages
     // read immutable ledger entries bounded by that revision.
     const wallet=await (this.settlementQueue?this.settlementQueue.run(readWallet):readWallet());
-    const result={balance:wallet.balance,...wallet.summary.game,revision:wallet.revision};
+    const result={balance:wallet.balance,...wallet.summary.game,checkinTotal:wallet.summary.checkin?.total,revision:wallet.revision};
     if(Number.isSafeInteger(start?.revision)){
       const duel={entries:0,clears:0,bet:0,payout:0,net:0};
+      let duelActions=0;
       let before=wallet.revision+1;
       while(wallet.duel&&before>start.revision+1){
         const rows=this.schemaVersion===2?await this.queryLedger(guild,user,before,50,{category:'other',after:start.revision}):await this.history(guild,user,before);
         for(const entry of rows){
           if(entry.id<=start.revision||entry.kind!==DUEL_LEDGER_KIND)continue;
+          duelActions++;
           if(entry.delta<0){duel.entries++;duel.bet-=entry.delta;}
           if(entry.delta>0){duel.clears++;duel.payout+=entry.delta;}
         }
         if(rows.length<50)break;
         before=rows.at(-1).id;
       }
-      duel.net=duel.payout-duel.bet;result.duel=duel;
+      duel.net=duel.payout-duel.bet;result.duel=duel;result.duelActions=duelActions;
     }
     return result;
   }
@@ -245,6 +248,7 @@ export class FirestoreWalletCore {
           throw problem(409,'此請求屬於退群前的錢包。','OLD_WALLET_REQUEST');
         if(existing){if(existing.fingerprint!==operation.fingerprint)throw problem(409,'此請求編號已用於其他操作。','REQUEST_CONFLICT');
           return {...existing.result,duplicate:true,state:wallet?this.snapshot(wallet,now):undefined,wallet};}
+        freshAfterRestore(meta,kind,operation.requestId,{day,requestedDay,claimedDay:wallet?.claimedDay});
         if(allowPlay&&!allowPlay())throw problem(409,'野球拳維護中，請返回大廳。','DUEL_MAINTENANCE');
         const fresh=!wallet;
         wallet ||= {guild,user,balance:0,last_spin:0,milestone:false,claimedDay:null,revision:0,

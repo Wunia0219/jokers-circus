@@ -143,6 +143,7 @@ export async function handleOperator(project,request,path){
       finally{if(!complete)await project.schedule(runtime.backup.nextDelay);}
       return json(status(project));
     }
+    if(project.state.get('compact:primary')){(await project.runtime()).copies.latest();return json({verified:true,at:project.state.get('backup-status')?.at??null});}
     const generation=project.state.get('backup-latest');
     if(!generation)throw problem(409,'目前沒有可核對的備份。');
     const vault=new SnapshotVault(project.ctx.storage,project.state,new Sealer(project.env.CLOUD_ENCRYPTION_KEY));

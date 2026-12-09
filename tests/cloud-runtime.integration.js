@@ -31,7 +31,7 @@ test('real workerd supplies mobile audio byte ranges even when its static asset 
  assert.equal(await (await mf.dispatchFetch('http://localhost/assets/main.js')).text(),'ordinary asset');
 });
 
-for(const casino of [false,true])test(`real workerd persists quotas/sessions, Discord API and recovery (${casino?'casino bot':'legacy webhook'})`,async t=>{
+for(const [casino,compact] of [[false,false],[true,false],[true,true]])test(`real workerd persists quotas/sessions, Discord API and recovery (${compact?'direct compact':casino?'casino bot':'legacy webhook'})`,async t=>{
  const root=resolve('test-results/cloud-runtime');mkdirSync(root,{recursive:true});const dir=mkdtempSync(join(root,'case-')),guild='100000000000000001',user='100000000000000002',client='100000000000000003',namespace='runtime-'+randomUUID()+'-test';
  const source=join(dir,'source.sqlite'),local=new WalletStore({filename:source,environment:'test',guildIds:[guild],clock:()=>Date.now()-86400000,spinDelay:0});
  if(casino)local.checkin(guild,'100000000000000000');
@@ -188,6 +188,25 @@ for(const casino of [false,true])test(`real workerd persists quotas/sessions, Di
  const checkin=await call('/api/checkin',{token,body:{}});assert.equal(checkin.status,200);assert.equal((await call('/api/checkin',{token,body:{}})).data.duplicate,true);
  const spin=await call('/api/spin',{token,body:{bet:20,requestId:'runtime-new-spin-request-0002'},headers:{'x-wallet-view':'compact-v1'}});assert.equal(spin.status,200,JSON.stringify(spin));
  if(casino)assert.equal(spin.data.round.recordCode,'P000001');
+ if(compact){
+   const op=key=>call('/__ops/'+key,{adminAuth:true,body:{}});
+   assert.equal((await op('compact-start')).status,200,'current-state bootstrap');
+   assert.equal((await op('compact-check')).data.isolatedRestore,true,'workerd SQLite restore');
+   assert.equal((await op('compact-purge')).status,409,'single copy cannot purge');
+   const next=await sdk.grant(guild,user,user,10,'compact drill',randomUUID());
+   assert.equal((await op('backup')).status,200);
+   assert.equal((await op('compact-check')).data.isolatedRestore,true,'new grant restored');
+   const archive=(await op('archive')).data.archive;
+   assert.equal(archive.manifest.format,3);assert.equal(archive.manifest.header.revision,next.entry.id);
+   assert.equal((await op('compact-purge')).data.complete,true);
+   await mf.dispose();mf=new Miniflare(convertV4MiniflareOptions(config));
+   assert.equal((await op('compact-check')).data.isolatedRestore,true,'fresh runtime');
+   assert.equal((await op('pause')).status,200);
+   assert.equal((await op('verify')).status,200);
+   assert.equal((await op('export')).status,409);
+   assert.equal((await call('/__ops/activate',{adminAuth:true,body:activation})).status,200);
+   return;
+ }
  if(casino){const current=(await call('/__ops/status',{headers:monitorHeaders})).data;assert.ok(current.quota.used.writes>20000);assert.equal(current.quota.enforcement,'notify-only');assert.equal(current.quota.scopes.highlights.enforcement,'notify-only');assert.deepEqual(current.operations.alerts.filter(alert=>alert.code.startsWith('QUOTA_')),[],'paid usage is still recorded beyond the free allowance without threshold alerts');}
  const statusWithoutMeasurements=await call('/__ops/status?database=info',{adminAuth:true});assert.equal(statusWithoutMeasurements.status,200);assert.equal('spinTiming' in statusWithoutMeasurements.data,false);assert.equal('database' in statusWithoutMeasurements.data,false);
  if(casino){

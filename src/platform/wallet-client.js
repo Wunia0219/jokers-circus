@@ -1,3 +1,4 @@
+import {recoveryRequest,recoveryEpoch} from './recovery-request.js';
 import {createWalletSync} from './wallet-sync.js';
 
 const pendingKey=session=>`kemet-pending:${session.guildId}:${session.userId}${session.walletEpoch?":"+session.walletEpoch:""}`;
@@ -45,7 +46,7 @@ export function createWalletClient(session,fetchImpl=fetch,storage=globalThis.se
   const loadRounds=options=>request('/api/rounds?'+new URLSearchParams(options));
   const sync=createWalletSync(loadRounds);
   async function requestSpin(bet,options){
-    pending ||= {bet,requestId:crypto.randomUUID()};persist();
+    pending ||= {bet,requestId:recoveryRequest(session.walletEpoch,crypto.randomUUID())};persist();
     try{
       for(let attempt=0;;attempt++){
         let remaining;
@@ -66,7 +67,7 @@ export function createWalletClient(session,fetchImpl=fetch,storage=globalThis.se
     },
     ledger:()=>request('/api/ledger'),
     rounds:before=>loadRounds({before,limit:50}),
-    checkin:()=>request('/api/checkin',{}),
+    checkin:()=>request('/api/checkin',recoveryEpoch(session.walletEpoch)?{day:new Date(Date.now()+28800000).toISOString().slice(0,10)}:{}),
     spin(bet,options){
       spinPromise ||= requestSpin(bet,options).finally(()=>{spinPromise=null;});
       return spinPromise;

@@ -1,3 +1,5 @@
+import {CompactCopies} from './compact-copies.js';
+import {primaryStatus,compactStep,verifyCurrent,purgeLegacy} from './compact-primary.js';
 import {createCloudRuntime} from './runtime.js';
 import {cloudIdentity} from './config.js';
 import {routeDiscordInteraction} from './discord-interactions.js';
@@ -40,7 +42,7 @@ export class CircusProject extends DurableObject {
   alarmWrites=Promise.resolve();
   constructor(ctx,env){super(ctx,env);Object.assign(this,{ctx,env});this.state=new CloudState(ctx.storage);this.quota=new CloudQuota(ctx.storage,this.state);this.active=new Set();this.opsTail=Promise.resolve();}
   track(promise){this.active.add(promise);void promise.finally(()=>this.active.delete(promise)).catch(()=>{});return promise;}
-  backupStep(rt){this.backupPending ||= this.track(rt.backup.step()).finally(()=>this.backupPending=null);return this.backupPending;}
+  backupStep(rt){this.backupPending ||= this.track(this.state.get('compact:primary')?compactStep(this,rt):rt.backup.step()).finally(()=>this.backupPending=null);return this.backupPending;}
   async runtime(){
     if(this.instance)return this.instance;
     this.initializing ||= this.makeRuntime().then(x=>this.instance=x).finally(()=>this.initializing=null);return this.initializing;
@@ -142,8 +144,8 @@ export class CircusProject extends DurableObject {
     if(path==='/__ops/status'&&request.method==='GET'){
       const quota=this.state.get('quota-identity')?this.quota.status():null;
       if(quota)quota.scopes=Object.fromEntries(['maintenance','highlights'].map(scope=>[scope,{used:this.quota.totals(scope),limits:this.quota.identity().limits[scope],...(quota.enforcement?{enforcement:quota.enforcement}: {})}]));
-      const backup=this.state.get('backup-status'),manifest=this.state.get('backup:'+this.state.get('backup-latest'));
-      const status={version:APP_VERSION,cloudPlan:this.env.CLOUD_PLAN,mode:this.state.get('mode')||'unseeded',source:this.state.get('source'),backup:backup?{...backup,...(Number.isSafeInteger(manifest?.bytes)?{bytes:manifest.bytes,limitBytes:manifest.limitBytes,parts:manifest.parts,limitParts:manifest.format===2?BACKUP_MAX_PARTS:200}: {})}:null,alarm:this.state.get('alarm-status'),quota};
+      const backup=this.state.get('backup-status'),primary=this.state.get('compact:primary'),manifest=primary?null:this.state.get('backup:'+this.state.get('backup-latest'));
+      const status={version:APP_VERSION,cloudPlan:this.env.CLOUD_PLAN,mode:this.state.get('mode')||'unseeded',source:this.state.get('source'),backup:backup?{...backup,...(primary?primaryStatus(this.state):{}),...(Number.isSafeInteger(manifest?.bytes)?{bytes:manifest.bytes,limitBytes:manifest.limitBytes,parts:manifest.parts,limitParts:manifest.format===2?BACKUP_MAX_PARTS:200}: {})}:null,alarm:this.state.get('alarm-status'),quota};
       if(arcadeEnabled(this.env))status.arcade=readArcade(this.state);
       if(new URL(request.url).searchParams.get('check')==='membership'){
         status.membership=this.instance?.members?.status()??null;
@@ -192,6 +194,9 @@ export class CircusProject extends DurableObject {
       if(this.state.get('mode')!=='paused')throw new Error('Paused ownership required');
       const input=await body(request,1024),planVerified=activationPlanVerified(input,this.env.CLOUD_PLAN);
       if(input.writersStopped!==true||!planVerified)throw new Error('Cutover prerequisites');
+      if(this.state.get('compact:primary')){
+        const r=await this.runtime();await verifyCurrent(r);r.store.invalidateCache();this.state.set('mode','active');await this.schedule(1000);return json({active:true});
+      }
       const r=await this.runtime(),snapshot=r.vault.load(this.state.get('backup-latest')),meta=await r.store.read(r.store.meta);r.store.checkMeta(meta);
       if(snapshot.tables.wallets.some(w=>w.closedAt||w.sinceDeparture)&&meta.memberDepartures!==true)throw new Error('Wallet closure metadata missing');
       if(meta.nextId!==snapshot.revision||snapshot.upstreamImportFingerprint!==(meta.importFingerprint??null))throw new Error('Source moved since backup');
@@ -199,7 +204,27 @@ export class CircusProject extends DurableObject {
         (snapshot.readTime||w.duelDigest!==undefined)&&duelDigest(actual.duel)!==w.duelDigest)throw new Error('Wallet mismatch');}
       r.store.invalidateCache();this.state.set('mode','active');await this.schedule(1000);return json({active:true});
     }
-    if(path==='/__ops/verify'){if(this.state.get('mode')!=='paused'||this.active.size)throw new Error('Paused writer required');const r=await this.runtime(),db=new FirestoreRest({...settings,credentials:JSON.parse(this.env.GOOGLE_SERVICE_ACCOUNT_JSON),fetchImpl:cloudFetch,readOnly:true}),store=new FirestoreWalletCore(settings,{db,quota:this.quota,guildIds:[...r.store.guildIds]});return json(await verifyCloudSnapshot(r.vault.load(this.state.get('backup-latest')),store));}
+    if(path==='/__ops/verify'){if(this.state.get('mode')!=='paused'||this.active.size)throw new Error('Paused writer required');const r=await this.runtime();if(this.state.get('compact:primary'))return json(await verifyCurrent(r));const db=new FirestoreRest({...settings,credentials:JSON.parse(this.env.GOOGLE_SERVICE_ACCOUNT_JSON),fetchImpl:cloudFetch,readOnly:true}),store=new FirestoreWalletCore(settings,{db,quota:this.quota,guildIds:[...r.store.guildIds]});return json(await verifyCloudSnapshot(r.vault.load(this.state.get('backup-latest')),store));}
+    if(path==='/__ops/compact-start'){
+      if(this.state.get('mode')!=='active')throw Error('Active game required');
+      const r=await this.runtime();while(this.backupPending)await this.backupPending.catch(()=>{});
+      this.backupPending=this.track(compactStep(this,r,true)).finally(()=>{this.backupPending=null;});
+      const result=await this.backupPending;await this.schedule(1000);return json(result);
+    }
+    if(this.state.get('compact:primary')){
+      if(path==='/__ops/export')throw Error('Compact backup requires recovery to an isolated target before handoff');
+      if(['/__ops/compact-check','/__ops/compact-purge','/__ops/archive-manifest','/__ops/archive-page','/__ops/archive'].includes(path)){
+        if(path==='/__ops/compact-check')return json(await verifyCurrent(await this.runtime()));
+        if(path==='/__ops/compact-purge')return json(purgeLegacy(this,await this.runtime()));
+        const c=new CompactCopies(this.ctx.storage,this.state,new Sealer(this.env.CLOUD_ENCRYPTION_KEY),settings),g=c.generations()[0],m=c.manifest(g);
+        if(path==='/__ops/archive-page'){
+          const i=await body(request,2048),p=c.manifest(i.generation);
+          if(!Number.isSafeInteger(i.start)||i.start<0||i.start>=p.parts||!Number.isSafeInteger(i.limit)||i.limit<1||i.limit>16)throw Error('Invalid archive page');
+          return json({generation:i.generation,start:i.start,authentication:p.authentication,chunks:c.page(i.generation,i.start,i.limit)});
+        }
+        return json({source:this.state.get('source'),archive:{manifest:m,...(path.endsWith('/archive')?{chunks:c.page(g,0,m.parts)}:{})},released:false});
+      }
+    }
     if(path==='/__ops/backup'){if(this.state.get('mode')==='released')throw new Error('Ownership released');const r=await this.runtime();return json(await this.backupStep(r));}
     if(path==='/__ops/archive-manifest'){
       const v=new SnapshotVault(this.ctx.storage,this.state,new Sealer(this.env.CLOUD_ENCRYPTION_KEY));
@@ -278,6 +303,7 @@ export class CircusProject extends DurableObject {
           if(r.highlights.dirty)await this.schedule(Math.max(10000,r.highlights.nextAttempt-Date.now()));
         }
         if(housekeepingDue){
+          if(r.compactDaily)this.ctx.waitUntil(r.compactDaily().catch(()=>console.warn('Isolated compact backup deferred')));
           if(r.leaderboard&&now>=(this.state.get('player-cache-maintenance-next')||0)){
             r.leaderboard.board.pruneOrphanNames(now);
             r.members?.pruneExpiredChecks(now);
@@ -290,7 +316,7 @@ export class CircusProject extends DurableObject {
           r.maintenanceChecked=true;
         }
       }
-      const b=this.state.get('backup-status');if(this.state.get('backup-job')||this.state.get('backup-retry')||!b||Date.now()-b.at>=24*3600000){const result=await this.backupStep(r);if(!result.complete)await this.schedule(r.backup.nextDelay);}
+      const b=this.state.get('backup-status');if(this.state.get('backup-job')||this.state.get('backup-retry')||!b||Date.now()-b.at>=24*3600000){const wait=this.state.get('compact:primary')&&this.state.get('backup-retry')?.nextAttempt>Date.now();const result=wait?{complete:false}:await this.backupStep(r);if(!result.complete)await this.schedule(r.backup.nextDelay);}
       this.state.set('alarm-status',{ok:!this.state.get('backup-retry'),at:Date.now()});
     }catch{
       this.state.set('alarm-status',{ok:false,at:Date.now()});
