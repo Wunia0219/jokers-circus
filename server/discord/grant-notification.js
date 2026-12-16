@@ -65,15 +65,22 @@ export function createGrantNotifier(bot,commandChannelIds){
   const notices=new GrantNotifications({bot,commandChannelIds,state});return notices.notify.bind(notices);
 }
 
+export async function deliverGrantNotification(result,interaction,requestId,notifyGrant){
+  if(result.duplicate)return 'uncertain';
+  try{
+    const delivery=await notifyGrant?.(interaction,result,requestId);
+    return delivery?.kind||'unavailable';
+  }catch{return 'uncertain';}
+}
+
 export async function grantNotificationStatus(notify,result,interaction,requestId,notifyGrant){
-  if(result.duplicate)return '本次未重複發送通知；如需確認原通知，請查看遊玩頻道。';
-  if(!notify)return '未通知本人。';
-  let delivery;
-  try{delivery=await notifyGrant?.(interaction,result,requestId);}catch{delivery={kind:'uncertain'};}
-  if(delivery?.kind==='sent')return '已在遊玩文字頻道發送通知並 @ 玩家。';
-  if(delivery?.kind==='cancelled')return '這筆發放已被收回，未發送通知。';
-  if(delivery?.kind==='uncertain')return '戲籌已入帳，通知是否送達尚未確認，請查看遊玩頻道；請勿重新發放。';
-  return '戲籌已入帳，但通知未送出；請聯絡維護人員，請勿重新發放。';
+  if(result.duplicate)return {message:'未重複通知。請到遊玩頻道確認。'};
+  if(!notify)return {message:'未通知玩家。'};
+  const delivery=await deliverGrantNotification(result,interaction,requestId,notifyGrant);
+  if(delivery==='sent')return {message:'已在遊玩頻道通知玩家。'};
+  if(delivery==='cancelled')return {message:'這筆已收回，未通知玩家。',warning:true};
+  if(delivery==='uncertain')return {message:'戲籌已入帳。請到遊玩頻道確認通知，請勿重新發放。',warning:true};
+  return {message:'戲籌已入帳，通知未送出。請勿重新發放。',warning:true};
 }
 
 export async function revokeNotificationStatus(interaction,result,remove){
@@ -84,6 +91,6 @@ export function deletionStatus(delivery){
   if(delivery?.kind==='deleted')return {message:'對應的 @ 通知已刪除。',retry:false};
   if(delivery?.kind==='none')return {message:'本筆未發送通知，無需刪除。',retry:false};
   if(delivery?.kind==='uncertain')return {message:'戲籌已收回，但原通知送達狀態不明，請人工確認遊玩頻道。',retry:false};
-  if(!delivery||delivery.kind==='legacy')return {message:'戲籌已收回。本筆未保存可自動刪除的通知紀錄；舊版通知需人工確認。',retry:false};
-  return {message:'戲籌已收回，但通知尚未刪除；可重試刪除通知，不會再次扣除戲籌。',retry:true};
+  if(!delivery||delivery.kind==='legacy')return {message:'查無通知紀錄，請到遊玩頻道確認。',retry:false};
+  return {message:'通知尚未刪除。重試只會刪除通知，不會再扣款。',retry:true};
 }

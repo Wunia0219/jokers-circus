@@ -226,9 +226,9 @@ for(const [casino,compact] of [[false,false],[true,false],[true,true]])test(`rea
   const member={...interaction.member,roles:[adminRole]};
   const component=custom_id=>({...interaction,type:3,member,data:{custom_id}});
   const panel=await signed(component(`jct|home|${guild}|${user}`));
-  const buttons=panel.data.components.flatMap(row=>row.components);
+  const buttons=panel.data.components[0].components.filter(c=>c.type===1).flatMap(row=>row.components);
   assert.ok(buttons.length&&buttons.every(button=>button.custom_id?.startsWith('jct|')));
-  assert.ok(!buttons.some(button=>/遊戲營運|查詢玩家回報/.test(button.label)));
+  assert.ok(!buttons.some(button=>/遊戲營運|查回報碼/.test(button.label)));
   const stale=await signed(component(`jc|gf|${guild}|${user}`));
   assert.equal(stale.type,4);assert.equal(stale.data.embeds[0].title,'請重新開啟面板');
   const fresh=await signed(component(`jct|gf|${guild}|${user}`));
@@ -254,7 +254,7 @@ for(const [casino,compact] of [[false,false],[true,false],[true,true]])test(`rea
   const sendGrant=async()=>{const body=JSON.stringify(grant),ts=String(Math.floor(Date.now()/1000));return (await mf.dispatchFetch('http://localhost/api/interactions',{method:'POST',headers:{'x-signature-timestamp':ts,'x-signature-ed25519':sign(null,Buffer.from(ts+body),ed.privateKey).toString('hex'),'Content-Type':'application/json'},body})).json();};
   assert.deepEqual(await sendGrant(),{type:5,data:{flags:64}});
   for(let i=0;i<150&&!replies.some(p=>p.embeds?.[0]?.title==='戲籌已發放');i++)await delay(100);
-  const delivered=replies.find(p=>p.embeds?.[0]?.title==='戲籌已發放');assert.ok(delivered);assert.match(delivered.embeds[0].description,/已在遊玩文字頻道發送通知/);assert.deepEqual(delivered.allowed_mentions,{parse:[]});
+  const delivered=replies.find(p=>p.embeds?.[0]?.title==='戲籌已發放');assert.ok(delivered);assert.match(delivered.embeds[0].description,/已在遊玩頻道通知玩家/);assert.deepEqual(delivered.allowed_mentions,{parse:[]});
   const notices=()=>announcements.filter(p=>p.embeds?.[0]?.title==='戲籌已發放');assert.equal(notices().length,1);assert.match(notices()[0].content,/500 戲籌/);assert.deepEqual(notices()[0].allowed_mentions,{parse:[],users:[user]});
   assert.equal(notices()[0].components,undefined,'grant receipt matches the approved preview without a game button');
   const launchRaw=JSON.stringify({...interaction,type:3,data:{component_type:2,custom_id:'casino:open-game'}});
@@ -344,7 +344,8 @@ for(const [casino,compact] of [[false,false],[true,false],[true,true]])test(`rea
     {type:18,component:{type:4,custom_id:'code',value:'D-'+winningHand.requestId}},
   ]}}),{type:5,data:{flags:64}});
   for(let i=0;i<100&&replies.length===before;i++)await delay(30);
-  assert.match(replies.at(-1).embeds[0].description,/已確認/);
+  assert.equal(replies.at(-1).embeds[0].title,'已入帳');
+  assert.match(replies.at(-1).embeds[0].description,/→/);
   arcadeReplies++;
   const status=await web('status');
   assert.deepEqual(status.data.guilds,[guild]);
@@ -362,11 +363,11 @@ for(const [casino,compact] of [[false,false],[true,false],[true,true]])test(`rea
   assert.equal(duelReport.data.delta,2500);
   assert.equal((await call('/api/wallet',{token})).data.state.balance,paid.data.wallet.balance,'lookup never changes the wallet');
  }
- const resetId='100000000000000008',resetInteraction={...interaction,id:resetId,member:{...interaction.member,permissions:'0',roles:[adminRole]},data:{name:'戲籌管理',options:[{name:'重設戲籌',options:[{name:'確認',value:true}]}]}};
+ const resetId='100000000000000008',resetInteraction={...interaction,id:resetId,member:{...interaction.member,nick:'測試管理員',permissions:'0',roles:[adminRole]},data:{name:'戲籌管理',options:[{name:'重設戲籌',options:[{name:'確認',value:true}]}]}};
  const resetRaw=JSON.stringify(resetInteraction),resetSignature=sign(null,Buffer.from(timestamp+resetRaw),ed.privateKey).toString('hex');
  const resetReply=await mf.dispatchFetch('http://localhost/api/interactions',{method:'POST',headers:{'x-signature-timestamp':timestamp,'x-signature-ed25519':resetSignature,'Content-Type':'application/json'},body:resetRaw});assert.deepEqual(await resetReply.json(),{type:5,data:{flags:64}});
  assert.equal((await call('/__ops/pause',{adminAuth:true,body:{}})).status,200);assert.equal(replies.length,(casino?4:2)+arcadeReplies);assert.equal(replies.at(-1).embeds[0].title,'戲籌已重設');
- const playerReset=replies.at(-1).embeds[0].fields.find(field=>field.value.includes(`<@${user}>`)||field.value.includes(`名稱待同步（ID ${user}）`));
+ const playerReset=replies.at(-1).embeds[0].fields.find(field=>field.value.includes('測試管理員'));
  assert.match(playerReset.value,new RegExp((forced.state.balance+(casino?2000:0)).toLocaleString('en-US')+' → 10,000'));assert.equal((await call('/api/checkin',{token,body:{}})).status,503);
  for(let i=0;i<20;i++){const b=await call('/__ops/backup',{adminAuth:true,body:{}});assert.equal(b.status,200,JSON.stringify(b));if(i===0)await sdk.grant(guild,user,user,7,'concurrent readTime fixture',randomUUID());if(b.data.complete)break;if(i===19)assert.fail('Backup did not finish');}
  assert.equal((await call('/__ops/export',{adminAuth:true,body:{}})).status,409,'backup readTime excludes later progress, so export is refused');

@@ -1,7 +1,7 @@
 import {freshAfterRestore} from '../wallet/recovery-requests.js';
 import {randomInt,randomUUID,createHash} from 'node:crypto';
 import {BETS,roundFromStops,REEL_STRIPS} from '../../src/game/index.js';
-import {walletValidation,problem,taipeiDay,nextCheckin} from '../wallet/wallet-common.js';
+import {batchGrantTime,walletValidation,validateGrantAmount,problem,taipeiDay,nextCheckin} from '../wallet/wallet-common.js';
 import {checkinRewards,checkinReceipt,weeklyCheckinState} from '../wallet/weekly-checkin.js';
 import {ledgerIndex,sequenceKey,encodeHistory,decodeHistory} from './schema.js';
 import {highlightEvent,highlightEventPath,highlightEventIndex} from './highlight-data.js';
@@ -20,11 +20,10 @@ const digest=value=>createHash('sha256').update(value).digest('hex');
 const packed=data=>({json:JSON.stringify(data)});
 
 export class FirestoreWalletCore {
-  constructor(settings,{guildIds=[],weeklyRewards,grantMax=100000,grantDaily=1000000,clock=Date.now,spinDelay=2000,stateCacheMs=5000,db,quota,settlementQueue}={}){
+  constructor(settings,{guildIds=[],weeklyRewards,clock=Date.now,spinDelay=2000,stateCacheMs=5000,db,quota,settlementQueue}={}){
     if(!guildIds.length||guildIds.some(id=>!/^\d{17,20}$/.test(id)))throw new Error('Explicit guild allowlist required');
-    for(const value of [grantMax,grantDaily])if(!Number.isSafeInteger(value)||value<=0||value>maxBalance)throw new Error('Invalid wallet limits');
     if(!Number.isInteger(stateCacheMs)||stateCacheMs<0||stateCacheMs>30000)throw new Error('Invalid wallet cache lifetime');
-    Object.assign(this,{settings,environment:settings.environment,guildIds:new Set(guildIds),weeklyRewards:checkinRewards(weeklyRewards),grantMax,grantDaily,clock,spinDelay,stateCacheMs});
+    Object.assign(this,{settings,environment:settings.environment,guildIds:new Set(guildIds),weeklyRewards:checkinRewards(weeklyRewards),clock,spinDelay,stateCacheMs});
     this.cacheGeneration=0;
     this.backend='firestore';
     this.schemaVersion=settings.schemaVersion??1;
@@ -248,6 +247,9 @@ export class FirestoreWalletCore {
           throw problem(409,'此請求屬於退群前的錢包。','OLD_WALLET_REQUEST');
         if(existing){if(existing.fingerprint!==operation.fingerprint)throw problem(409,'此請求編號已用於其他操作。','REQUEST_CONFLICT');
           return {...existing.result,duplicate:true,state:wallet?this.snapshot(wallet,now):undefined,wallet};}
+        const batchTime=kind==='grant'&&meta.resetAt?batchGrantTime(operation.requestId):null;
+        if(batchTime!==null&&batchTime<meta.resetAt)
+          throw problem(409,'這份發放名單早於本次資料重設。','OLD_WALLET_REQUEST');
         freshAfterRestore(meta,kind,operation.requestId,{day,requestedDay,claimedDay:wallet?.claimedDay});
         if(allowPlay&&!allowPlay())throw problem(409,'野球拳維護中，請返回大廳。','DUEL_MAINTENANCE');
         const fresh=!wallet;
@@ -257,8 +259,6 @@ export class FirestoreWalletCore {
         const scopeChanged=needsDay&&dayCollection(wallet)!==hint;
         if(scopeChanged)dayRef=ref.collection(dayCollection(wallet)).doc(day);
         const currentDay=scopeChanged?await this.read(dayRef,tx):savedDay;
-        const adminRef=kind==='grant'?this.root.collection('adminDays').doc(guild+'_'+operation.actor+'_'+day):null;
-        const adminDay=adminRef?(await this.read(adminRef,tx)||{used:0}):null;
         let original,reversalRef;
         if(kind==='reversal'){
           original=await this.read(this.root.collection('ledger').doc(String(operation.entryId)),tx);
@@ -273,7 +273,6 @@ export class FirestoreWalletCore {
           if(retryAfterMs>0)throw Object.assign(problem(429,'轉輪尚未就緒，請稍後再試。','SPIN_COOLDOWN'),{retryAfterMs});
           if(wallet.balance+(fresh?INITIAL_BALANCE:0)<operation.bet)throw problem(409,'戲籌不足，請降低下注、簽到或聯絡管理員。');
         }
-        if(adminDay&&adminDay.used+operation.amount>this.grantDaily)throw problem(409,'已超過這位管理員今日的發放額度。','GRANT_DAILY');
         const compactStorage=this.schemaVersion===2&&meta.compactSettlements===true;
         // The current day is already part of the authoritative wallet write.
         // Flush it once on a day transition, including a backward clock change.
@@ -346,7 +345,6 @@ export class FirestoreWalletCore {
         if(needsDay&&pendingDay&&pendingDay.day!==day)this.write(tx,ref.collection(dayCollection(wallet)).doc(pendingDay.day),pendingDay.summary);
         if(needsDay&&!compactStorage)this.write(tx,dayRef,daySummary);
         if(round&&!compactStorage)this.write(tx,ref.collection('rounds').doc(round.id),round,{create:true,index:this.schemaVersion===2?{sequence:wallet.historyRevision}:{}});
-        if(adminRef)this.write(tx,adminRef,{used:adminDay.used+operation.amount});
         if(reversalRef)this.write(tx,reversalRef,{entryId:answer.entry.id,...(recordCode?{recordCode}:{})},{create:true});
         if(opRef)this.write(tx,opRef,{fingerprint:operation.fingerprint,result:answer,...(round&&compactStorage?{roundStorage:'operation-v1'}:{})},
           {create:true,index:round&&compactStorage?{roundKey:guild+'_'+user+':'+sequenceKey(wallet.historyRevision)}:{}});
@@ -397,7 +395,7 @@ export class FirestoreWalletCore {
   }
   grant(guild,actor,user,amount,reason,requestId,recipientName){
     this.validate(guild,actor);this.validate(guild,user);this.reason(reason);this.requestId(requestId);
-    if(!Number.isSafeInteger(amount)||amount<=0||amount>this.grantMax)throw problem(400,`單次發放限 1～${this.grantMax} 戲籌。`,'GRANT_AMOUNT');
+    validateGrantAmount(amount);
     return this.transact(guild,user,{kind:'grant',amount,actor,reason,requestId,recipientName,fingerprint:JSON.stringify([actor,user,amount,reason])});
   }
   async reverse(guild,actor,entryId,reason,requestId){

@@ -9,11 +9,11 @@ import {leaderboardNotice} from './leaderboard-announcement.js';
 const previews = [...clearPreviews, ...exitPreviews];
 
 export const casinoPreviewCommand = {
-  name: '推播預覽', description: '看看命運荷官的推播，只有你看得到', type: 1,
+  name: '推播預覽', description: '預覽遊戲通知，只有你看得到', type: 1,
   options: [{
-    name: '樣式', description: '選一種推播來看看', type: 3, required: true,
+    name: '樣式', description: '選擇通知類型', type: 3, required: true,
     choices: [
-      {name: '入場', value: 'enter'}, {name: '沒下注就離場', value: 'idle'},
+      {name: '入場', value: 'enter'}, {name: '離場｜未下注', value: 'idle'},
       ...previews.map(({key, label}) => ({name: label, value: key})),
       {name: '連線到期｜未下注', value: 'timeout-idle'},
       {name: '連線到期｜離場收據', value: 'timeout-receipt'},

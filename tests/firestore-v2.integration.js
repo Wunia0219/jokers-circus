@@ -363,7 +363,7 @@ test('compact writes retain mixed history, independent codes, cross-day summarie
   const modal=await handleCommand({...base,type:3,data:{custom_id:`jc|rv|${guild}|${admin}`,values:[grant.recordCode]}},s);
   assert.equal(modal.type,9);assert.match(modal.data.components[0].label,/R000001/);
   const submitted=await handleCommand({...base,type:5,data:{custom_id:modal.data.custom_id,components:[{type:18,component:{type:4,custom_id:'reason',value:'correction'}}]}},s);
-  assert.match(submitted.data.embeds[0].description,/對應發放：R000001/);
+  assert.match(submitted.data.embeds[0].description,/原紀錄　R000001/);
   const reversed=await s.reverse(guild,admin,grant.recordCode,'correction',reversalId);assert.equal(reversed.recordCode,'R000002');assert.equal(reversed.referenceCode,'R000001');assert.equal(reversed.duplicate,true);
   assert.equal((await s.reverse(guild,admin,grant.entry.id,'correction',reversalId)).duplicate,true);
   await assert.rejects(s.reverse(other,admin,grant.recordCode,'wrong guild',randomUUID()),{code:'GRANT_MISSING'});

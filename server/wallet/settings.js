@@ -13,7 +13,5 @@ export function walletSettings(env,{cloud=false}={}){
     adminRoles,
     guildIds:ids(env.ALLOWED_GUILD_IDS),
     weeklyRewards:env.WEEKLY_CHECKIN_REWARDS,
-    grantMax:Number(env.ADMIN_GRANT_MAX||100000),
-    grantDaily:Number(env.ADMIN_DAILY_MAX||1000000),
   };
 }

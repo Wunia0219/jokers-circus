@@ -1,7 +1,7 @@
 import { createPublicKey, verify } from 'node:crypto';
 import { problem } from '../wallet/wallet-common.js';
 import { privateReply, commandError } from './bot-replies.js';
-import {adminPanel,COMPONENTS_V2,framedReply,walletRoster,handlePanel,launchControls,parsePanel,panelId} from './discord-panel.js';
+import {adminPanel,balancePanel,previewControls,COMPONENTS_V2,framedReply,walletRoster,handlePanel,launchControls,parsePanel,panelId} from './discord-panel.js';
 import {commandPlayers,playerLabel} from './player-display.js';
 import {recordLabel} from '../firestore/record-codes.js';
 import {revokeNotificationStatus} from './grant-notification.js';
@@ -9,8 +9,8 @@ import {casinoPreviewCommand, casinoPreviewMessage} from './casino-preview.js';
 import {ANNOUNCEMENT_LAUNCH_ID, withAnnouncementLaunch} from './announcement-launch.js';
 
 export const commandDefinitions = [
-  {name:'戲籌',description:'查看戲籌或開啟遊戲',type:1,options:[]},
-  {name:'戲籌管理',description:'管理玩家戲籌、發放、紀錄與全群重設',type:1,default_member_permissions:'0',options:[]},
+  {name:'戲籌',description:'查餘額、看簽到獎勵或開啟遊戲',type:1,options:[]},
+  {name:'戲籌管理',description:'發放或收回戲籌、查詢玩家紀錄',type:1,default_member_permissions:'0',options:[]},
 ];
 export const retiredCommandNames=['簽到'];
 export function validSignature(publicKey, headers, raw, now=Date.now()) {
@@ -79,28 +79,32 @@ export async function handleCommand(interaction, store, adminRoles=[],commandCha
     validateScope(interaction,store,commandChannelIds);
     const guild=interaction.guild_id,user=interaction.member.user.id;
     const panel=[3,5].includes(interaction.type)?parsePanel(interaction):null;
-    if(interaction.type===2&&interaction.data.name===casinoPreviewCommand.name&&effects.casinoPreview===true&&
+    const switchPreview=panel?.action==='preview';
+    if((switchPreview||interaction.type===2&&interaction.data.name===casinoPreviewCommand.name)&&effects.casinoPreview===true&&
         store.environment==='test'&&store.backend==='firestore'&&commandChannelIds.length){
-      const choice=interaction.data.options?.find(option=>option.name==='樣式')?.value;
+      const choice=switchPreview?interaction.data.values?.[0]:interaction.data.options?.find(option=>option.name==='樣式')?.value;
       const message=casinoPreviewMessage(choice,{user,name:interaction.member.nick||interaction.member.user.global_name||interaction.member.user.username});
       if(message){
         const preview=choice==='grant'?message:withAnnouncementLaunch(message);
-        return {type:4,data:{...preview,flags:64,allowed_mentions:{parse:[]}}};
+        const selector=previewControls(interaction,casinoPreviewCommand.options[0].choices,choice);
+        const update=switchPreview&&Boolean(interaction.message?.flags&64);
+        return {type:update?7:4,data:{...(update?{attachments:[],embeds:[],content:''}:{flags:64}),
+          ...preview,components:[...(preview.components??[]),selector],allowed_mentions:{parse:[]}}};
       }
-      return reply('選一種推播來看看。','推播預覽');
+      return reply('請選擇要預覽的通知。','推播預覽');
     }
+    if(switchPreview)throw problem(403,'此處未開放推播預覽。','COMMAND_UNKNOWN');
     if(interaction.data.name==='簽到'){
-      const result=reply('請開啟遊戲，點上方「週簽到」領取獎勵。','請在遊戲內簽到');
+      const result=reply('開啟遊戲後，點「週簽到」領獎。','請在遊戲內簽到');
       result.data.components=launchControls(interaction);return result;
     }
-    if(['戲籌','\u7c4c\u78bc'].includes(interaction.data.name)){
+    if(panel?.action==='balance'||!panel&&['戲籌','\u7c4c\u78bc'].includes(interaction.data.name)){
       const state=await store.state(guild,user,{compact:true});
-      const result=reply(`**${number(state.balance)} 戲籌**\n\n${state.claimed?`今天簽到過了，明天可以領 **${number(state.weeklyCheckin.nextReward)} 戲籌**。`:`今天是週簽到第 ${state.weeklyCheckin.day} 天，到遊戲裡就能領 **${number(state.daily)} 戲籌**。`}\n每 7 天一輪，漏簽就從第 1 天重新算。`);
-      result.data.components=launchControls(interaction);return result;
+      return balancePanel(interaction,store.environment,state);
     }
     if(!panel&&!['戲籌管理','\u7c4c\u78bc管理'].includes(interaction.data.name))throw problem(400,'不支援此指令。','COMMAND_UNKNOWN');
-    const permissions=BigInt(interaction.member.permissions || '0');
-    if(!(permissions&8n)&&!interaction.member.roles?.some(id=>adminRoles.includes(id)))throw problem(403,'只有伺服器管理員或指定的戲籌管理身分組可以操作。','COMMAND_ADMIN');
+    const admin=Boolean(BigInt(interaction.member.permissions||'0')&8n)||!!interaction.member.roles?.some(id=>adminRoles.includes(id));
+    if(!admin)throw problem(403,'只有伺服器管理員或指定的戲籌管理身分組可以操作。','COMMAND_ADMIN');
     const players=commandPlayers(interaction,effects.leaderboard);
     if(panel){
       const result=await handlePanel({...interaction,players},store,historyPage,panel,effects);
@@ -183,12 +187,16 @@ export async function handleCommand(interaction, store, adminRoles=[],commandCha
 function commandFailure(interaction,store,error){
   const customId=interaction.data?.custom_id;
   const subcommand=typeof customId==='string'&&customId.split('|')[1]==='vs'?'更正':interaction.data?.options?.[0]?.name;
-  const copy=commandError(error,{store,subcommand});
+  const copy=commandError(error,{subcommand});
   const result=privateReply(store.environment,copy.message,copy.title,'error');
   // PATCH leaves omitted components unchanged. Replace the old confirmation
   // controls explicitly when a component/form fails, including an empty report.
+  if(['preview','go','balance'].includes(customId?.split?.('|')[1])||customId===ANNOUNCEMENT_LAUNCH_ID){
+    result.data.components=[];
+    return result;
+  }
   if([3,5].includes(interaction.type))result.data.components=/^\d{17,20}$/.test(interaction.guild_id||'')&&/^\d{17,20}$/.test(interaction.member?.user?.id||'')
-    ?[{type:1,components:[{type:2,style:2,label:'返回管理面板',custom_id:panelId(interaction,'home')}]}]:[];
+    ?[{type:1,components:[{type:2,style:2,label:'回主選單',custom_id:panelId(interaction,'home')}]}]:[];
   return result;
 }
 
@@ -213,10 +221,10 @@ async function historyPage(page,players,budget=5600,target){
   return {fields,rows,next:rows.length<page.rows.length?rows.at(-1).id:page.next};
 }
 function recordField(r,players){
-  if(r.kind==='reset')return {name:`#${r.id}｜餘額重設｜重設為 ${number(r.after)} 戲籌`,value:`${taipeiTime(r.time)}\n管理員：${players.label(r.actor)}\n重設前餘額：${number(r.before)}\n重設後餘額：${number(r.after)}\n週簽到進度與遊玩歷史保留。`};
-  const labels={grant:'收到戲籌',reversal:'收回誤發戲籌',checkin:'週簽到',spin:'遊玩紀錄',test_seed:'試玩起始戲籌',welcome:'新手戲籌'};
+  if(r.kind==='reset')return {name:`#${r.id}｜餘額重設｜重設為 ${number(r.after)} 戲籌`,value:`${taipeiTime(r.time)}\n管理員　${players.label(r.actor)}\n餘額　${number(r.before)} → ${number(r.after)}`};
+  const labels={grant:'收到戲籌',reversal:'收回誤發戲籌',checkin:'週簽到',spin:'遊玩紀錄',yakyuken:'野球拳',duel:'野球拳',test_seed:'試玩起始戲籌',welcome:'新手戲籌'};
   const time=new Date(Date.parse(r.time)+8*3600000).toISOString().slice(0,16).replace('T',' ');
-  const status=r.kind==='grant'?`\n${r.reversal_id?`這筆已收回（${r.reversalCode||'#'+r.reversal_id}）`:'這筆已收到'}`:r.kind==='reversal'?`\n對應發放：${r.referenceCode||'#'+r.reference}`:'';
+  const status=r.kind==='grant'?`\n${r.reversal_id?`這筆已收回（${r.reversalCode||'#'+r.reversal_id}）`:'已入帳'}`:r.kind==='reversal'?`\n對應發放：${r.referenceCode||'#'+r.reference}`:'';
   const reason=r.kind==='test_seed'?'試玩時的起始戲籌':r.kind==='spin'?r.reason.replace('派彩','拿到'):r.reason;
   return {name:`${recordLabel(r)}｜${labels[r.kind]||'其他紀錄'}｜${signed(r.delta)} 戲籌`,
     value:`${time}${r.actor?`｜${players.label(r.actor)}`:''}\n${r.kind==='spin'?'這局':'原因'}：${escapeText(reason)}\n戲籌：${number(r.before)} → ${number(r.after)}${status}`};

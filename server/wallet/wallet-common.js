@@ -1,6 +1,15 @@
 export const problem = (status, message, code) => Object.assign(new Error(message), { status, walletProblem:true, ...(code ? { code } : {}) });
 export const taipeiDay = now => new Date(now + 8*3600000).toISOString().slice(0,10);
 export const nextCheckin = now => new Date(Date.parse(taipeiDay(now)+'T00:00:00+08:00')+86400000).toISOString();
+export function validateGrantAmount(amount){
+  if(!Number.isSafeInteger(amount)||amount<=0)throw problem(400,'請填寫正整數作為發放數量。','GRANT_AMOUNT');
+}
+export function discordRequestTime(id){
+  return /^\d{17,20}$/.test(id||'')?Number(BigInt(id)>>22n)+1420070400000:null;
+}
+export function batchGrantTime(id){
+  return discordRequestTime(/^batch-(\d{17,20})-\d{17,20}$/.exec(id||'')?.[1]);
+}
 const snowflake = value => /^\d{17,20}$/.test(value || '');
 
 export const walletValidation = {

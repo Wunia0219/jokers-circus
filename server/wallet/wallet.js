@@ -3,7 +3,7 @@ import { DATABASE_VERSION, openWalletDatabase } from '../sqlite/database.js';
 import { randomInt, randomUUID } from 'node:crypto';
 import { BETS, roundFromStops, REEL_STRIPS } from '../../src/game/index.js';
 
-import {walletValidation,problem,taipeiDay,nextCheckin} from './wallet-common.js';
+import {walletValidation,validateGrantAmount,problem,taipeiDay,nextCheckin} from './wallet-common.js';
 import {checkinRewards,checkinReceipt,weeklyCheckinState} from './weekly-checkin.js';
 import {INITIAL_BALANCE,openingKind,openingReason} from './wallet-opening.js';
 import {RESET_BALANCE,RESET_WALLET_LIMIT,RESET_REASON,resetFingerprint,resetMarker,resetResult,compactResetResult,expandResetResult,resetEntryIds,resetReportRow} from './wallet-admin.js';
@@ -12,11 +12,10 @@ const MAX_BALANCE=1_000_000_000_000;
 const snowflake=value=>/^\d{17,20}$/.test(value||'');
 
 export class WalletStore {
-  constructor({ filename=':memory:', environment='test', guildIds=[], weeklyRewards, grantMax=100000, grantDaily=1000000, clock=Date.now, spinDelay=2000 }={}) {
+  constructor({ filename=':memory:', environment='test', guildIds=[], weeklyRewards, clock=Date.now, spinDelay=2000 }={}) {
     if (!['test','production'].includes(environment)) throw new Error('Invalid wallet environment');
     if (!guildIds.length || guildIds.some(id=>!snowflake(id))) throw new Error('Explicit guild allowlist required');
-    for(const value of [grantMax,grantDaily]) if(!Number.isSafeInteger(value)||value<=0||value>MAX_BALANCE) throw new Error('Invalid wallet limits');
-    Object.assign(this,{environment,guildIds:new Set(guildIds),weeklyRewards:checkinRewards(weeklyRewards),grantMax,grantDaily,clock,spinDelay});
+    Object.assign(this,{environment,guildIds:new Set(guildIds),weeklyRewards:checkinRewards(weeklyRewards),clock,spinDelay});
     this.db=openWalletDatabase(filename,environment);
     this.current=membershipViews(this.db);
   }
@@ -120,11 +119,9 @@ export class WalletStore {
   });}
   grant(guild,actor,user,amount,reason,requestId,recipientName){
     this.validate(guild,actor);this.validate(guild,user);
-    if(!Number.isSafeInteger(amount)||amount<=0||amount>this.grantMax)throw problem(400,`單次發放限 1～${this.grantMax} 戲籌。`,'GRANT_AMOUNT');
+    validateGrantAmount(amount);
     this.reason(reason);this.requestId(requestId);
     return this.tx(()=>this.once(guild,`admin:${requestId}`,JSON.stringify([actor,user,amount,reason]),()=>{
-      const used=this.db.prepare("SELECT COALESCE(SUM(delta),0) total FROM ledger WHERE guild=? AND actor=? AND day=? AND kind='grant'").get(guild,actor,taipeiDay(this.clock())).total;
-      if(used+amount>this.grantDaily)throw problem(409,'已超過這位管理員今日的發放額度。','GRANT_DAILY');
       this.ensure(guild,user);return {entry:this.credit(guild,user,amount,'grant',actor,reason),...(recipientName?{recipientName}:{})};
     }));
   }

@@ -1,7 +1,7 @@
 import {WalletService} from '../server/wallet/wallet-service.js';
 import {validSignature,handleCommand} from '../server/discord/commands.js';
 import {deferWalletInteraction} from '../server/discord/discord-panel.js';
-import {completeDeferredCommand,validInteractionToken} from '../server/discord/deferred-command.js';
+import {completeDeferredCommand,deferredReply,validInteractionToken} from '../server/discord/deferred-command.js';
 import {TestCommandStore} from './test-command-store.js';
 import {CloudState,CloudSessions,CloudLoginLimit,Sealer} from './storage.js';
 import {cloudFetch} from './fetch.js';
@@ -24,7 +24,7 @@ export class DiscordTestAuth{
     this.loginStore=store;this.service=new WalletService(store,{fetchImpl:cloudFetch,sessions:new CloudSessions(this.ctx.storage,this.sealer)});
     if(this.env.DISCORD_TEST_COMMANDS_ENABLED==='true'){
       this.commands=new TestCommandStore(this.env,this.state);this.commands.grantNotificationsEnabled=false;
-      this.wallet={store:this.commands,adminRoles:(this.env.DISCORD_TEST_ADMIN_ROLE_IDS||'').split(',').filter(Boolean),commandChannelIds:[TEST_CHANNEL],removeGrantNotice:async()=>({kind:'none'})};
+      this.wallet={store:this.commands,adminRoles:(this.env.DISCORD_TEST_ADMIN_ROLE_IDS||'').split(',').filter(Boolean),commandChannelIds:[TEST_CHANNEL],grantBatchState:this.state,removeGrantNotice:async()=>({kind:'none'})};
     }
   }
   async fetch(request){
@@ -54,7 +54,7 @@ export class DiscordTestAuth{
         if(!this.commands||![2,3,5].includes(body.type))return json({type:4,data:{flags:64,content:'測試指令未開放。'}});
         if(deferWalletInteraction(body)){
           if(!validInteractionToken(body.token))return json({type:4,data:{flags:64,content:'互動已失效，請重新開啟指令。'}});
-          this.ctx.waitUntil(completeDeferredCommand(body,this.wallet,{fetchImpl:cloudFetch}));return json({type:5,data:{flags:64}});
+          this.ctx.waitUntil(completeDeferredCommand(body,this.wallet,{fetchImpl:cloudFetch}));return json(deferredReply(body));
         }
         return json(await handleCommand(body,this.commands,this.wallet.adminRoles,[TEST_CHANNEL],this.wallet));
       }

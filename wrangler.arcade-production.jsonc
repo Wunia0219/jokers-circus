@@ -31,8 +31,6 @@
     }
   ],
   "vars": {
-    "ADMIN_DAILY_MAX": "1000000",
-    "ADMIN_GRANT_MAX": "100000",
     "ALLOWED_GUILD_IDS": "1503958213454856252",
     "APP_ENV": "production",
     "CLOUD_PLAN": "paid",

@@ -27,6 +27,7 @@ COPY --from=build /app/dist ./dist
 COPY server ./server
 COPY cloud/snapshot-audit.js cloud/snapshot.js cloud/storage.js cloud/quota.js ./cloud/
 COPY src/game ./src/game
+COPY src/platform/recovery-request.js ./src/platform/recovery-request.js
 COPY src/games/yakyuken/challenge.js src/games/yakyuken/characters.js src/games/yakyuken/rules.js src/games/yakyuken/settlement-rules-v1.js ./src/games/yakyuken/
 COPY src/version.js ./src/version.js
 COPY scripts/admin ./scripts/admin

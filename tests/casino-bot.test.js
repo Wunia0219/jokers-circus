@@ -162,10 +162,11 @@ test('framed previews launch for any member in the game channel without granting
       assert.equal(preview.data.content.includes('這次還沒下注'),choice==='idle');
     }
     if(['enter','idle','grant'].includes(choice)){
-      assert.equal(preview.data.components,undefined);
+      assert.equal(preview.data.components.length,1);
+      assert.equal(preview.data.components[0].components[0].type,3);
       continue;
     }
-    const button=preview.data.components.at(-1).components[0];
+    const button=preview.data.components[0].components[0];
     assert.equal(button.label,'開啟遊戲');
     assert.equal(button.style,1);
     const click={...interaction,type:3,member:{user:{id:anotherMember}},
@@ -231,8 +232,30 @@ test('the grant preview attaches the sample receipt to the private reply without
     assert.deepEqual(data.allowed_mentions,{parse:[]});
     assert.equal(data.embeds[0].image.url,'attachment://casino-grant.png');
     assert.equal(data.attachments[0].description,'這次獲得 +500 戲籌');
-    assert.equal(data.components,undefined);
+    assert.equal(data.components.length,1);
+    assert.equal(data.components[0].components[0].placeholder,'切換通知範例');
     assert.equal(options.body.get('files[0]').type,'image/png');
     return Response.json({});
   }}),true);
+});
+
+test('private preview menu replaces old attachments, respects scope and never posts a notification',async()=>{
+  const user='100000000000000009';
+  const store={environment:'test',backend:'firestore',validate:()=>{}};
+  const i={type:2,guild_id:guild,channel_id:channel,member:{user:{id:user}},data:{name:'推播預覽',options:[{name:'樣式',value:'grant'}]}};
+  const open=await handleCommand(i,store,[],[channel],{casinoPreview:true});
+  const menu=open.data.components[0].components[0];
+  assert.equal(menu.options.find(o=>o.default).value,'grant');
+  assert.ok(menu.options.length<=25);
+  const interaction={...i,type:3,message:{flags:64},data:{custom_id:menu.custom_id,values:['enter']}};
+  const switched=await handleCommand(interaction,store,[],[channel],{casinoPreview:true});
+  assert.equal(switched.type,7);
+  assert.deepEqual(switched.data.attachments,[]);
+  assert.deepEqual(switched.data.allowed_mentions,{parse:[]});
+  assert.equal(switched.data.components.at(-1).components[0].options.find(o=>o.default).value,'enter');
+  for(const [input,env] of [[{...interaction,member:{user:{id:applicationId}}},store],[interaction,{...store,environment:'production'}]]){
+    const denied=await handleCommand(input,env,[],[channel],{casinoPreview:true});
+    assert.equal(denied.data.embeds[0].color,0xc85c76);
+    assert.deepEqual(denied.data.components,[]);
+  }
 });

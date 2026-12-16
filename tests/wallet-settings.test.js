@@ -10,8 +10,7 @@ test('Node and Worker use the same wallet settings with trimmed guild and role I
   assert.deepEqual(walletSettings(env,{cloud:true}),walletSettings(env));
   assert.deepEqual(walletSettings(env).guildIds,[role,other]);
   assert.deepEqual(walletSettings(env).adminRoles,[role]);
-  assert.equal(walletSettings(env).grantMax,500);
-  assert.equal(walletSettings(env).grantDaily,5000);
+  assert.deepEqual(walletSettings(env),walletSettings({...env,ADMIN_GRANT_MAX:undefined,ADMIN_DAILY_MAX:undefined}));
 });
 
 test('legacy Worker roles remain valid without expanding permissions or ignoring conflicts',()=>{

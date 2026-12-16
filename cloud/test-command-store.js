@@ -14,7 +14,7 @@ export class TestCommandStore{
     assertPlaytestIdentity(env);
     const credentials=JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON||'null');
     if(!db&&(credentials?.type!=='service_account'||credentials.project_id!==PLAYTEST_IDENTITY.projectId))throw new Error('Test command credentials mismatch');
-    Object.assign(this,{env,control:state,environment:'test',grantMax:100000,grantDaily:1000000,tail:Promise.resolve()});
+    Object.assign(this,{env,control:state,environment:'test',tail:Promise.resolve()});
     this.db=db||new FirestoreRest({projectId:env.FIRESTORE_PROJECT_ID,namespace:env.FIRESTORE_NAMESPACE,credentials,endpoint:env.FIRESTORE_ENDPOINT,fetchImpl:cloudFetch});this.root=testRoot(this.db);
   }
   validate(guild,user){if(guild!==GUILD||!snowflake(user))throw problem(403,'只允許指定測試伺服器的玩家。','GUILD_CLOSED');}

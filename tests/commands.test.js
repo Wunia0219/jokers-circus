@@ -77,7 +77,7 @@ test('unknown and provider failures never reach players as raw diagnostic text',
    const response=await handleCommand(command,store);
    assert.equal(response.data.flags,64);
    assert.deepEqual(response.data.allowed_mentions,{parse:[]});
-   assert.equal(response.data.embeds[0].title,'剛剛卡住了');
+   assert.equal(response.data.embeds[0].title,'暫時無法完成操作');
    assert.match(response.data.embeds[0].description,/再試/);
    assert.doesNotMatch(JSON.stringify(response),/sqlite|provider-token|internal-request-id|測試環境/);
  }

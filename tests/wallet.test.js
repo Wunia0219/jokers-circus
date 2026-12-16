@@ -81,16 +81,16 @@ test('insufficient balance, illegal bets and failed grants roll back without cha
  const s=store(t,{environment:'production'});s.db.prepare('INSERT INTO wallets(guild,user,balance) VALUES(?,?,0)').run(guild,user);
  assert.throws(()=>s.spin(guild,user,20,randomUUID()),/戲籌不足/);
  assert.throws(()=>s.spin(guild,user,7,randomUUID()),/無效/);assert.equal(s.state(guild,user).balance,0);
- assert.throws(()=>s.grant(guild,admin,user,-1,'bad',randomUUID()),/發放限/);assert.equal(s.history(guild,user).length,0);
+ assert.throws(()=>s.grant(guild,admin,user,-1,'bad',randomUUID()),{code:'GRANT_AMOUNT'});assert.equal(s.history(guild,user).length,0);
 });
-test('admin grant caps, duplicate delivery, and compensating reversal preserve an append-only audit',t=>{
- const s=store(t,{environment:'production',grantMax:1000,grantDaily:1500});const id=randomUUID();
- const r=s.grant(guild,admin,user,1000,'活動獎勵',id);assert.equal(s.grant(guild,admin,user,1000,'活動獎勵',id).duplicate,true);
- assert.throws(()=>s.grant(guild,admin,user,600,'超額',randomUUID()),/額度/);
- const reversal=s.reverse(guild,admin,r.entry.id,'誤發更正',randomUUID());assert.equal(reversal.entry.after,10000);
+test('grants can exceed both former caps and preserve an append-only audit',t=>{
+ const s=store(t,{environment:'production'}),id=randomUUID();
+ const r=s.grant(guild,admin,user,750000,'活動獎勵',id);assert.equal(s.grant(guild,admin,user,750000,'活動獎勵',id).duplicate,true);
+ assert.equal(s.grant(guild,admin,user,500000,'第二筆獎勵',randomUUID()).entry.after,1260000);
+ const reversal=s.reverse(guild,admin,r.entry.id,'誤發更正',randomUUID());assert.equal(reversal.entry.after,510000);
  assert.throws(()=>s.reverse(guild,admin,r.entry.id,'再扣一次',randomUUID()),/更正過/);
- assert.throws(()=>s.grant(guild,admin,user,600,'撤銷不重置額度',randomUUID()),/額度/);
- assert.equal(s.history(guild,user).length,3);
+ assert.throws(()=>s.grant(guild,admin,user,1e12,'超出錢包可記帳餘額',randomUUID()),{code:'BALANCE_LIMIT'});
+ assert.equal(s.history(guild,user).length,4);
  assert.throws(()=>s.db.prepare('DELETE FROM ledger').run(),/append only/);
 });
 test('wallet survives reopen and refuses to open a test DB as production',async t=>{

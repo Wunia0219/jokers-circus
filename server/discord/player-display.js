@@ -6,18 +6,16 @@ export function playerMentions(users=[]){
   return selected.length?{parse:[],users:selected}:{parse:[]};
 }
 
-export function playerName(value, fallback='玩家'){
+export function playerName(value, fallback='玩家',{markdown=true}={}){
   const name=Array.from(String(value||fallback)
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g,'')
     .replace(/@/g,'＠').replace(/</g,'＜').replace(/>/g,'＞').trim()).slice(0,48).join('')||fallback;
-  return name.replace(/[\\`*_{}\[\]()~|]/g,'\\$&');
+  return markdown?name.replace(/[\\`*_{}\[\]()~|]/g,'\\$&'):name;
 }
 
 export function playerLabel(user,name,{nativeMention=false}={}){
-  const label=playerName(name,'');
-  if(!snowflake(user))return label||'名稱待同步';
-  if(label)return playerMention(user);
-  return nativeMention?`名稱待同步（${playerMention(user)}）`:`${playerMention(user)} 名稱待同步（ID ${user}）`;
+  if(nativeMention&&snowflake(user))return name?playerMention(user):`名稱待同步（${playerMention(user)}）`;
+  return playerName(name,'未知玩家').replace(/#/g,'\\#');
 }
 
 // Discord supplies resolved member data at the root or on the modal's user select.

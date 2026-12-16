@@ -78,16 +78,17 @@ test('cooldowns, insufficient funds and invalid requests cannot partially commit
   assert.equal((await s.state(guild,admin)).balance,0);
 });
 
-test('grants, reversals and actor daily limits remain idempotent across devices',async t=>{
-  const h=await fixture(t,{grantDaily:1000}),s=h.store,b=await h.create();
-  const id=randomUUID(),grant=await s.grant(guild,admin,user,1000,'獎勵',id);
-  assert.equal((await b.grant(guild,admin,user,1000,'獎勵',id)).duplicate,true);
-  await assert.rejects(s.grant(guild,admin,user,1,'超額',randomUUID()),{code:'GRANT_DAILY'});
+test('grants above the former caps and their reversals remain idempotent across devices',async t=>{
+  const h=await fixture(t),s=h.store,b=await h.create();
+  const id=randomUUID(),grant=await s.grant(guild,admin,user,750000,'獎勵',id);
+  assert.equal((await b.grant(guild,admin,user,750000,'獎勵',id)).duplicate,true);
+  assert.equal((await s.grant(guild,admin,user,500000,'第二筆獎勵',randomUUID())).entry.after,1260000);
+  await assert.rejects(s.grant(guild,admin,user,1e12,'超出錢包可記帳餘額',randomUUID()),{code:'BALANCE_LIMIT'});
   const request=randomUUID(),reversal=await b.reverse(guild,admin,grant.entry.id,'更正',request);
-  assert.equal(reversal.entry.after,10000);assert.equal((await s.reverse(guild,admin,grant.entry.id,'更正',request)).duplicate,true);
+  assert.equal(reversal.entry.after,510000);assert.equal((await s.reverse(guild,admin,grant.entry.id,'更正',request)).duplicate,true);
   await assert.rejects(s.reverse(guild,admin,grant.entry.id,'再次',randomUUID()),{code:'GRANT_REVERSED'});
   await assert.rejects(s.reverse(other,admin,grant.entry.id,'跨群',randomUUID()),{code:'GRANT_MISSING'});
-  const audit=await s.auditHistory(guild,user);assert.equal(audit.rows.find(row=>row.kind==='grant').reversal_id,reversal.entry.id);
+  const audit=await s.auditHistory(guild,user);assert.equal(audit.rows.find(row=>row.id===grant.entry.id).reversal_id,reversal.entry.id);
 });
 
 test('bounded wallet snapshots retain 100 rounds while summaries include all history',async t=>{

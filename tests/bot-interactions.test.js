@@ -209,9 +209,9 @@ test('all management operations reject regular members; a configured role can gr
   assert.equal(store.state(guild, recipient).balance, 10500);
 });
 
-test('admin grants settle once under concurrent delivery, reject changed retries, and enforce daily limits', async t => {
-  const { invoke, store } = await fixture(t, { environment: 'production', grantMax: 1000, grantDaily: 1500 });
-  const grant = management('發放', { 成員: recipient, 數量: 1000, 原因: '活動測試' });
+test('large admin grants settle once under concurrent delivery and reject changed retries', async t => {
+  const { invoke, store } = await fixture(t, { environment: 'production' });
+  const grant = management('發放', { 成員: recipient, 數量: 1250000, 原因: '活動測試' });
   const responses = await Promise.all(Array.from({ length: 6 }, () => invoke(grant)));
   assert.equal(responses.filter(response => response.data.embeds[0].color === 0x68a880).length, 1);
   assert.equal(responses.filter(response => response.data.embeds[0].color === 0xc99456).length, 5);
@@ -221,9 +221,7 @@ test('admin grants settle once under concurrent delivery, reject changed retries
   const changed = structuredClone(grant);
   changed.data.options[0].options.find(option => option.name === '數量').value = 500;
   assert.match(card(await invoke(changed), 'error').description, /剛剛那筆不會被改動/);
-  const overLimit = management('發放', { 成員: recipient, 數量: 600, 原因: '超過當日額度' });
-  assert.match(card(await invoke(overLimit), 'error').description, /1,500 戲籌/);
-  assert.equal(store.state(guild, recipient).balance, 11000);
+  assert.equal(store.state(guild, recipient).balance, 1260000);
   assert.equal(store.history(guild, recipient).length, 2);
 });
 
@@ -231,7 +229,7 @@ test('invalid grant amounts, reasons and recipients return private errors withou
   const { invoke, store } = await fixture(t, { environment: 'production' });
   const valid = { 成員: recipient, 數量: 500, 原因: '功能測試' };
   const cases = [
-    ...[0, -1, 100001, 1.5].map(amount => [`amount ${amount}`, management('發放', { ...valid, 數量: amount }), /1～100,000 戲籌.*整數/]),
+    ...[0, -1, 1.5, Number.MAX_SAFE_INTEGER+1].map(amount => [`amount ${amount}`, management('發放', { ...valid, 數量: amount }), /正整數/]),
     ['empty reason', management('發放', { ...valid, 原因: ' ' }), /請填 1～200 字/],
     ['long reason', management('發放', { ...valid, 原因: '測'.repeat(201) }), /請填 1～200 字/],
     ['invalid request ID', management('發放', valid, { id: 'bad' }), /重新輸入指令/],

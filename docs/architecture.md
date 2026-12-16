@@ -49,7 +49,7 @@
 | `wallets` | 餘額、週簽到、摘要、revision、重設標記、近期 100 局壓縮快取 |
 | 根 `ledger`、`operations` | 完整流水、永久去重；精簡模式的回合結果保存在 operation 收據 |
 | 玩家 `rounds`、`days` | 舊完整回合與已封存每日摘要；與新收據／`pendingDay` 合併讀取 |
-| 根 `adminDays`、`reversals` | 管理額度與更正關聯 |
+| 根 `reversals`、`adminDays` | 發放與更正關聯、舊版匯入相容資料 |
 | `highlightEvents`、`highlightBoards` | 得獎公告及派送狀態 |
 
 近期歷史用無損 DEFLATE／Base64，解壓上限 2 MiB。冷登入只讀錢包；`compact-v1` 回傳輕量狀態，`/api/rounds` 以固定 `through` 補齊。較早歷史每頁最多 50 局；舊 client／v1／SQLite 仍支援完整快照。

@@ -2,7 +2,7 @@ import {canEnterCharacter,ENTRY_FEE} from '../src/games/yakyuken/characters.js';
 import {challengeProgress,weightedDuel,createChallengePlan,duelForOutcome} from '../src/games/yakyuken/challenge.js';
 import {MOVES} from '../src/games/yakyuken/rules.js';
 import {checkinReceipt,weeklyCheckinState} from '../server/wallet/weekly-checkin.js';
-import {taipeiDay,problem} from '../server/wallet/wallet-common.js';
+import {taipeiDay,problem,validateGrantAmount} from '../server/wallet/wallet-common.js';
 import {BETS,createRound,drawStops} from '../src/game/index.js';
 
 export const PLAYTEST_IDENTITY=Object.freeze({projectId:'slot-game-203db',namespace:'yakyuken-playtest-20261105-test',worker:'jokers-circus-yakyuken-test'});
@@ -129,7 +129,7 @@ export class PlaytestService{
     if(admin){
       if(!/^\d{17,20}$/.test(body.actor||'')||!/^d_\d{17,20}_\d{17,20}$/.test(this.player))throw problem(403,'測試管理身分無效。','COMMAND_ADMIN');
       if(typeof body.reason!=='string'||!body.reason.trim()||body.reason.length>200)throw problem(400,'請填寫原因。','REASON_REQUIRED');
-      if(action==='grant'&&(!Number.isSafeInteger(body.amount)||body.amount<1||body.amount>100000))throw problem(400,'發放數量無效。','GRANT_AMOUNT');
+      if(action==='grant')validateGrantAmount(body.amount);
       if(action==='reverse'&&(!Number.isSafeInteger(body.reference)||body.reference<1))throw problem(400,'紀錄編號無效。','GRANT_MISSING');
     }
     const fingerprint=JSON.stringify([action,body.characterId??null,body.matchId??null,body.move??null,...(body.handIndex!==undefined?[body.handIndex]:[]),...(action==='spin'?[body.bet]:[]),...(admin?[body.actor,body.amount??body.reference,body.reason]:[])]);
