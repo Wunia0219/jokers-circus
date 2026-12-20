@@ -1,6 +1,10 @@
 import {recoveryRequest,recoveryEpoch} from './recovery-request.js';
 import {createWalletSync} from './wallet-sync.js';
 
+const recoveryDelays=[1000,2000,4000,8000,15000];
+const transientStatus=status=>[408,500,502,503,504,520,521,522,523,524].includes(status);
+const interrupted=()=>Object.assign(new Error('網路中斷，請再按 SPIN 確認上一局，不會重複下注。'),{transient:true});
+
 const pendingKey=session=>`kemet-pending:${session.guildId}:${session.userId}${session.walletEpoch?":"+session.walletEpoch:""}`;
 function readPending(session,storage){
   try{
@@ -17,17 +21,25 @@ export function createWalletClient(session,fetchImpl=fetch,storage=globalThis.se
   let pending=readPending(session,storage),nextSpinAt=0,spinPromise=null,statePromise=null,latestState=null;
   const validDelay=value=>Number.isFinite(value)&&value>0&&value<=60000;
   const persist=()=>{try{if(pending)storage?.setItem(key,JSON.stringify(pending));else storage?.removeItem(key);}catch{}};
-  async function request(path,body,{deferHistory=false}={}){
+  async function request(path,body,{deferHistory=false,recover=false}={}){
     let response;
     try{response=await fetchImpl(path,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${session.token}`,'X-Wallet-View':'compact-v1',...(session.walletEpoch?{'X-Wallet-Epoch':session.walletEpoch}:{}),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(20000),cache:'no-store'});}
-    catch{throw new Error('網路中斷，請再按 SPIN 確認上一局，不會重複下注。');}
-    let data;try{data=await response.json();}catch{throw new Error('服務回應中斷，請稍後重試。');}
+    catch(error){if(error?.status===401)throw error;throw interrupted();}
+    let data;
+    try{data=await response.json();}
+    catch{
+      if(response.ok||transientStatus(response.status))throw interrupted();
+      throw Object.assign(new Error('服務回應中斷，請稍後重試。'),{status:response.status});
+    }
     if(!response.ok){
-      const error=new Error(data.error||'服務暫時無法使用。');error.status=response.status;
+      const error=new Error(data?.error||'服務暫時無法使用。');error.status=response.status;
+      error.transient=transientStatus(response.status)&&!data?.code;
+      if(!data)throw error;
       if(['FIRESTORE_BUDGET','SLOT_MAINTENANCE'].includes(data.code))error.code=data.code;
       if(response.status===429&&['SPIN_COOLDOWN','SETTLEMENT_BUSY'].includes(data.code)&&validDelay(data.retryAfterMs))Object.assign(error,{code:data.code,retryAfterMs:data.retryAfterMs});
       throw error;
     }
+    if(recover&&(!data?.round?.id||data.round.bet!==body.bet||!data.state))throw interrupted();
     // Relative server time avoids depending on the player's device clock.
     if(validDelay(data?.state?.spinCooldownMs))nextSpinAt=Math.max(nextSpinAt,clock()+data.state.spinCooldownMs);
     const synchronized=sync(data).then(update=>{
@@ -45,20 +57,39 @@ export function createWalletClient(session,fetchImpl=fetch,storage=globalThis.se
   }
   const loadRounds=options=>request('/api/rounds?'+new URLSearchParams(options));
   const sync=createWalletSync(loadRounds);
-  async function requestSpin(bet,options){
+  async function requestSpin(bet,options={}){
+    const resuming=!!pending;
     pending ||= {bet,requestId:recoveryRequest(session.walletEpoch,crypto.randomUUID())};persist();
+    let cooldowns=0,retries=0;
+    const started=clock();
     try{
-      for(let attempt=0;;attempt++){
+      for(;;){
         let remaining;
         while((remaining=nextSpinAt-clock())>0)await wait(remaining);
         try{const data=await request('/api/spin',pending,options);pending=null;persist();return data;}
         catch(error){
-          // Retry only an explicit cross-device cooldown, with the same bet and ID.
-          if(error.code==='SPIN_COOLDOWN'&&attempt<2){nextSpinAt=Math.max(nextSpinAt,clock()+error.retryAfterMs+25);continue;}
+          if(error.code==='SPIN_COOLDOWN'&&cooldowns<2){
+            cooldowns++;
+            nextSpinAt=Math.max(nextSpinAt,clock()+error.retryAfterMs+25);
+            continue;
+          }
+          // Keep the original wager in flight. Never schedule a new round to recover it.
+          if(options.recover&&error.transient&&retries<recoveryDelays.length&&clock()-started<60_000){
+            if(retries===0)options.onRecovering?.();
+            await wait(recoveryDelays[retries++]);
+            if(clock()-started<60_000)continue;
+          }
           throw error;
         }
       }
-    }catch(error){if(error.code!=='SETTLEMENT_BUSY'&&[400,403,409,429].includes(error.status)){pending=null;persist();}throw error;}
+    }catch(error){
+      // An intervening throttle or permission error cannot disprove an earlier commit.
+      const uncertain=(resuming||retries>0)&&[403,429].includes(error.status);
+      if(!uncertain&&error.code!=='SETTLEMENT_BUSY'&&[400,403,409,429].includes(error.status)){
+        pending=null;persist();
+      }
+      throw error;
+    }
   }
   return {
     state(){

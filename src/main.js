@@ -259,17 +259,21 @@ function celebrate(kind,amount) {
 async function spin() {
   if(busy||!controls.isReady())return;
   controls.beginRound();
-  setBusy(true);result('準備開轉…','');let nextDelay=650,settledRound;
+  setBusy(true);result('準備開轉…','');let nextDelay=650,settledRound,dismissRecovery;
   try{
     const recovering=walletClient?.hasPending()===true;
     // Request the authoritative result before animation; history follows in the background.
-    const settlement=walletClient?walletClient.spin(bet,{deferHistory:true}):Promise.resolve(createRound(state,bet,drawStops(),crypto.randomUUID()));
+    const settlement=walletClient?walletClient.spin(bet,{
+      deferHistory:true,recover:!!arcade,
+      onRecovering:()=>{dismissRecovery=notifyPlayer('正在重新連線，確認這一局的結果…','info',0);},
+    }):Promise.resolve(createRound(state,bet,drawStops(),crypto.randomUUID()));
     settlement.catch(()=>{});
     showPayout(0);cancelAnimationFrame(countAnimation);hideCelebration();clearWinReadout();
     // Preview a new wager only; recovering an old request must not show a second debit.
     if(!recovering&&state.balance>=bet)setBitmapNumber($('#balance'),fmt(state.balance-bet));
     scene.beginSpin();sound.spin();result('轉動中…',`本局下注 ${fmt(bet)}`);
     const update=await settlement;
+    dismissRecovery?.();
     if(maintenanceShown)return;
     const r=update.round;save(update.state);settledRound=r;
     if(update.synchronized){
@@ -304,6 +308,7 @@ async function spin() {
     // Space can shorten reel travel, but cannot cut off the resulting win.
     if(timing.hold&&!document.hidden)await new Promise(resolve=>setTimeout(resolve,timing.hold));
   }catch(error){
+    dismissRecovery?.();
     if(maintenanceShown)return;
     if(liveMaintenance&&error.code==='SLOT_MAINTENANCE'){enterMaintenance();return;}
     scene.cancelSpin(restoredStops(state));

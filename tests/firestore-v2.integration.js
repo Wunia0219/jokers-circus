@@ -32,6 +32,29 @@ async function fixture(t){
 }
 const compact={compact:true};
 
+test('automatic recovery after a lost compact Firestore commit response charges exactly one spin',async t=>{
+  const {s}=await fixture(t);
+  await s.settlementPolicy(true);
+  const before=await s.state(guild,user,compact),requests=[],receipts=[];
+  const client=createWalletClient({guildId:guild,userId:user},async(path,{body})=>{
+    assert.equal(path,'/api/spin');
+    requests.push(body);
+    const {bet,requestId}=JSON.parse(body);
+    const result=await s.spin(guild,user,bet,requestId,compact);
+    receipts.push(result);
+    if(requests.length===1)throw new TypeError('connection dropped after commit');
+    return Response.json(result);
+  },null,{wait:async()=>{}});
+  const recovered=await client.spin(100,{recover:true,deferHistory:true});
+  assert.equal(requests.length,2);
+  assert.equal(requests[0],requests[1]);
+  assert.equal(receipts[1].duplicate,true);
+  assert.deepEqual(recovered.round,receipts[0].round);
+  assert.equal(client.hasPending(),false);
+  assert.equal((await s.state(guild,user,compact)).balance,before.balance+recovered.round.net);
+  assert.equal((await s.auditSummary(guild,user)).game.rounds,1);
+});
+
 test('zero-play wallets are checked even without rankings; only confirmed departures disappear from the admin roster',async t=>{
   const {s}=await fixture(t);
   await s.state(guild,user,compact);

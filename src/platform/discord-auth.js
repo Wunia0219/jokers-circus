@@ -1,20 +1,23 @@
-export async function authenticateActivity(sdk, clientId, fetchImpl = fetch, walletEnabled=false) {
+export async function authenticateActivity(sdk, clientId, fetchImpl = fetch, walletEnabled=false, signal) {
   if(walletEnabled&&!sdk.guildId)throw new Error('請從伺服器頻道開啟遊戲；伺服器錢包不支援私訊。');
   let code;
   try {
     ({ code } = await sdk.commands.authorize({ client_id:clientId, response_type:'code', state:'', prompt:'none', scope:walletEnabled?['identify','guilds.members.read']:['identify'] }));
   } catch { throw new Error('Discord 授權尚未完成，請重新開啟活動並同意基本身分授權。'); }
   if (!code) throw new Error('Discord 未提供授權碼，請重新開啟活動。');
+  signal?.throwIfAborted();
   let accessToken,session;
   try {
+    const deadline=AbortSignal.timeout(15000);
     const response = await fetchImpl('/api/token', {
       method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ code,...(walletEnabled?{guildId:sdk.guildId}:{}) }),
-      signal:AbortSignal.timeout(15000), cache:'no-store',
+      signal:signal?AbortSignal.any([signal,deadline]):deadline, cache:'no-store',
     });
     if (!response.ok) throw new Error('Token exchange failed');
     ({ access_token:accessToken, session } = await response.json());
     if (typeof accessToken !== 'string' || !accessToken) throw new Error('Missing token');
   } catch { throw new Error('暫時無法登入，請稍後重新開啟遊戲。'); }
+  signal?.throwIfAborted();
   try {
     const auth = await sdk.commands.authenticate({ access_token:accessToken });
     if (!/^\d{17,20}$/.test(auth?.user?.id || '') || typeof auth.user.username !== 'string') throw new Error('Missing identity');

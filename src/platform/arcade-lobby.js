@@ -194,8 +194,8 @@ async function connectLobby(){
   if(!activity.session||!['production','test'].includes(activity.session.environment)||activity.session.discordTest)
     throw new Error('此入口需要 Discord 活動登入。');
   const host=createArcadeHost(activity,
-    ()=>authenticateActivity(activity.sdk,import.meta.env.VITE_DISCORD_CLIENT_ID,fetch,true),frame,music.controls,
-    {entryLoading:()=>gameLoading,onMaintenance:()=>void refresh()});
+    renewalSignal=>authenticateActivity(activity.sdk,import.meta.env.VITE_DISCORD_CLIENT_ID,fetch,true,renewalSignal),frame,music.controls,
+    {signal,entryLoading:()=>gameLoading,onMaintenance:()=>void refresh()});
   // Capture the ledger starting point while the lobby artwork is still loading.
   if(activity.session.casinoNotifications)casinoPresence=createCasinoPresence(activity.session,{fetchImpl:host.fetch});
   return {host,entry:casinoPresence?.start()};
