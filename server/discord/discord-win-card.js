@@ -1,12 +1,9 @@
 import {inflateSync} from 'node:zlib';
 import {frames, fontMasks} from './discord-win-card-art.js';
+import {decodeGlyphs, drawGlyphs} from './card-glyphs.js';
 import {rgbPng} from './rgb-png.js';
 
-const fonts = Object.fromEntries(Object.entries(fontMasks).map(([size, masks]) => [size,
-  Object.fromEntries(Object.entries(masks).map(([char, [advance, data]]) => [char,
-    {advance, alpha: inflateSync(Buffer.from(data, 'base64'))},
-  ])),
-]));
+const fonts = Object.fromEntries(Object.entries(fontMasks).map(([size, masks]) => [size, decodeGlyphs(masks)]));
 
 export const winCardFilename = tier => `${tier}-win.png`;
 
@@ -21,21 +18,6 @@ export function renderWinCard(tier, multiplier) {
   const scaledHeight = Math.ceil(glyphHeight * scale);
   // Scale unusually long multipliers to fit and keep the text baseline fixed.
   const y = top + fontSize - Math.ceil(fontSize * scale);
-  let advance = 0;
-  for (const glyph of glyphs) {
-    const left = Math.round(advance * scale);
-    advance += glyph.advance;
-    const right = Math.round(advance * scale);
-    for (let dy = 0; dy < scaledHeight; dy++) {
-      const sy = Math.floor(dy * glyphHeight / scaledHeight);
-      for (let dx = left; dx < right; dx++) {
-        const sx = Math.floor((dx - left) * glyph.advance / (right - left));
-        const opacity = glyph.alpha[sy * glyph.advance + sx] / 255;
-        if (!opacity) continue;
-        const pos = (y + dy) * stride + 1 + (x + dx) * 3;
-        for (let c = 0; c < 3; c++) scanlines[pos + c] += Math.round((color[c] - scanlines[pos + c]) * opacity);
-      }
-    }
-  }
+  drawGlyphs(scanlines, glyphs, {offset: y * stride + 1 + x * 3, stride, glyphHeight, scaledHeight, scale, color});
   return rgbPng(width, height, scanlines);
 }

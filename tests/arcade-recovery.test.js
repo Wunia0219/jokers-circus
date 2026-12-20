@@ -163,3 +163,28 @@ test('a suspended retry does not submit the wager minutes later when the page wa
   await assert.rejects(client.spin(100,{recover:true}),/網路/);
   assert.equal(calls,1);assert.equal(client.hasPending(),true);
 });
+
+test('a cooldown after a dropped response cannot extend automatic recovery past its deadline',async()=>{
+  for(const wakeAt of [59_999,60_000,121_000]){
+    let now=0;
+    const requests=[];
+    const client=createWalletClient(session('first'),async(path,{body})=>{
+      requests.push(body);
+      if(requests.length===1)throw new TypeError('offline');
+      if(requests.length===2)return Response.json({code:'SPIN_COOLDOWN',retryAfterMs:500},{status:429});
+      return success();
+    },null,{clock:()=>now,wait:async ms=>{now=now===0?ms:wakeAt;}});
+    const spin=client.spin(100,{recover:true});
+    if(wakeAt<60_000)await spin;
+    else{
+      await assert.rejects(spin,/網路/);
+      assert.equal(requests.length,2);
+      assert.equal(client.hasPending(),true);
+      await client.spin(500,{recover:true});
+    }
+    assert.equal(requests.length,3);
+    assert.equal(new Set(requests).size,1);
+    assert.equal(JSON.parse(requests[0]).bet,100);
+    assert.equal(client.hasPending(),false);
+  }
+});

@@ -1,11 +1,9 @@
 import {weeklyCheckinView} from './weekly-checkin-view.js';
 import {icon} from '../shared/icons.js';
+import {node} from '../shared/dom.js';
 import './weekly-checkin.css';
 
 const fmt=n=>n.toLocaleString('en-US');
-const node=(tag,className,text)=>{
-  const el=document.createElement(tag);el.className=className;if(text!==undefined)el.textContent=text;return el;
-};
 
 export function createWeeklyCheckin({onClaim}){
   const element=node('section','weekly-checkin');

@@ -1,14 +1,9 @@
 import { SYMBOL_NAMES } from '../../game/symbols.js';
-import { changeLabel, ledgerLabel } from './player-copy.js';
+import { node } from '../shared/dom.js';
+import { changeLabel } from './player-copy.js';
 
 const fmt = n => Math.round(n).toLocaleString('en-US');
 const date = time => new Date(time).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
-const node = (tag, className, text) => {
-  const el = document.createElement(tag);
-  el.className = className;
-  if (text !== undefined) el.textContent = text;
-  return el;
-};
 
 export function emptyRecords(message, detail) {
   const body = node('div', 'records-empty');
@@ -24,8 +19,7 @@ export function placeResetMarker(body,history,reset) {
   const summary=index<0&&history.length>0,card=node('article','balance-reset-record'),title=node('div','reset-record-title');
   title.append(node('time','',date(reset.time)),node('strong','',summary?'最近一次餘額重設':'餘額重設'));
   card.append(title,node('strong','reset-record-balance',`重設後餘額 ${fmt(reset.balance)}`),node('p','',summary?'此為最近一次重設摘要；週簽到進度與遊玩歷史保留':'週簽到進度與遊玩歷史保留'));
-  // If the reset is older than the loaded page, show an explicit summary above
-  // it. Move to the exact chronological position when older rounds are loaded.
+  // Pin older resets above the page until their round loads.
   body.insertBefore(card,cards[index<0?0:index]||null);
 }
 
@@ -57,23 +51,5 @@ export function roundRecords(history,{balanceReset}={}) {
     body.append(card);
   }
   placeResetMarker(body,history,balanceReset);
-  return body;
-}
-
-export function ledgerRecords(entries) {
-  if (!entries.length) return emptyRecords('還沒有戲籌收支', '領取週簽到或開始遊戲後，就能在這裡查看。');
-  const body = node('div', 'player-records');
-  body.append(node('p', 'records-caption', '最近 50 筆 · 所有時間皆為台灣時間'));
-  for (const entry of entries) {
-    const card = node('article', 'ledger-record');
-    const description = node('div', '');
-    description.append(node('time', '', date(entry.time)), node('h3', '', ledgerLabel(entry)));
-    // Staff-written reasons are useful; internal seed/spin strings are not UI copy.
-    if (['grant', 'reversal'].includes(entry.kind) && entry.reason) description.append(node('p', 'ledger-reason', entry.reason));
-    description.append(node('p', 'ledger-balance', `${entry.kind==='reset'?'重設後餘額':'餘額'} ${fmt(entry.after)}`));
-    const amount = entry.kind==='reset'?node('strong','ledger-amount', '餘額重設'):node('strong', `ledger-amount ${entry.delta > 0 ? 'is-positive' : ''}`, `${entry.delta > 0 ? '+' : ''}${fmt(entry.delta)}`);
-    card.append(description, amount);
-    body.append(card);
-  }
   return body;
 }

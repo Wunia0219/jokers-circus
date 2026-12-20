@@ -9,6 +9,7 @@ import { LoginRateLimit } from './login-rate-limit.js';
 import { randomUUID } from 'node:crypto';
 import {completeDeferredCommand,deferredReply,validInteractionToken} from '../discord/deferred-command.js';
 import {deferWalletInteraction} from '../discord/discord-panel.js';
+import {audioRange} from './audio-range.js';
 import {securityHeaders,contentSecurityPolicy} from './security-headers.js';
 import {LEADERBOARD_PATH} from '../wallet/leaderboard.js';
 
@@ -226,16 +227,11 @@ export function createActivityHandler({ clientId, clientSecret, publicKey, walle
       // iOS media playback probes and seeks with single byte-range GETs.
       if(extname(file)==='.mp3'){
         headers['Accept-Ranges']='bytes';
-        const range=req.method==='GET'&&!req.headers['if-range']&&/^bytes=(\d*)-(\d*)$/.exec(req.headers.range||'');
-        if(range&&(range[1]||range[2])){
-          const first=range[1]?Number(range[1]):Math.max(0,data.length-Number(range[2]));
-          const last=range[1]&&range[2]?Number(range[2]):data.length-1;
-          if(!Number.isSafeInteger(first)||!Number.isSafeInteger(last)||first>=data.length||last<first){
-            res.writeHead(416,{...headers,'Content-Range':`bytes */${data.length}`,'Content-Length':0});return res.end();
-          }
-          const end=Math.min(last,data.length-1);
-          body=data.subarray(first,end+1);status=206;
-          headers['Content-Range']=`bytes ${first}-${end}/${data.length}`;headers['Content-Length']=body.length;
+        const range=req.method==='GET'&&!req.headers['if-range']&&audioRange(req.headers.range,data);
+        if(range){
+          status=range.status;body=range.body;
+          headers['Content-Range']=range.contentRange;
+          headers['Content-Length']=body?.length??0;
         }
       }
       res.writeHead(status,headers);

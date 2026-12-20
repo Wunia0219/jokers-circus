@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync,readFileSync,readdirSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {resolve} from 'node:path';
-import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
 import {build} from 'vite';
 import {discordTestBuildOptions} from '../build/discord-test.js';
 import {createActivityHandler} from '../../server/http/app-handler.js';

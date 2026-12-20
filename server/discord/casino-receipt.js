@@ -1,5 +1,6 @@
 import {inflateSync} from 'node:zlib';
 import {grantFrame, leaderboardBoardLabels, leaderboardBoardLayout, leaderboardFrame, leaderboardInk, receiptFrame, receiptGlyphs, receiptLabels, receiptLayout} from './casino-receipt-art.js';
+import {decodeGlyphs, drawGlyphs} from './card-glyphs.js';
 import {rgbPng} from './rgb-png.js';
 
 export const RECEIPT_NAME = 'casino-receipt.png';
@@ -10,8 +11,7 @@ const {width, height, numberTop, glyphHeight} = receiptLayout;
 const stride = width * 3;
 const ink = {gain: [255, 135, 146], loss: [122, 227, 169], even: [248, 232, 209]};
 const format = new Intl.NumberFormat('en-US');
-const glyphs = Object.fromEntries(Object.entries(receiptGlyphs).map(([char, [advance, encoded]]) =>
-  [char, {advance, alpha: inflateSync(Buffer.from(encoded, 'base64'))}]));
+const glyphs = decodeGlyphs(receiptGlyphs);
 
 function writeNumber(pixels, text, x, y, maxWidth, color, centered = false) {
   const digits = Array.from(text, char => glyphs[char]);
@@ -20,22 +20,7 @@ function writeNumber(pixels, text, x, y, maxWidth, color, centered = false) {
   const scaledHeight = Math.ceil(glyphHeight * scale);
   const top = y + Math.floor((glyphHeight - scaledHeight) / 2);
   if (centered) x -= Math.floor(naturalWidth * scale / 2);
-  let advance = 0;
-  for (const glyph of digits) {
-    const left = Math.round(advance * scale);
-    advance += glyph.advance;
-    const right = Math.round(advance * scale);
-    for (let dy = 0; dy < scaledHeight; dy++) {
-      const sy = Math.floor(dy * glyphHeight / scaledHeight);
-      for (let dx = left; dx < right; dx++) {
-        const sx = Math.floor((dx - left) * glyph.advance / (right - left));
-        const opacity = glyph.alpha[sy * glyph.advance + sx] / 255;
-        if (opacity === 0) continue;
-        const pos = (top + dy) * stride + (x + dx) * 3;
-        for (let c = 0; c < 3; c++) pixels[pos + c] += Math.round((color[c] - pixels[pos + c]) * opacity);
-      }
-    }
-  }
+  drawGlyphs(pixels, digits, {offset: top * stride + x * 3, stride, glyphHeight, scaledHeight, scale, color});
 }
 
 export function receiptSummary(net, rounds) {

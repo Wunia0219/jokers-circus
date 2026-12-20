@@ -3,11 +3,11 @@ import {randomInt,randomUUID,createHash} from 'node:crypto';
 import {BETS,roundFromStops,REEL_STRIPS} from '../../src/game/index.js';
 import {batchGrantTime,walletValidation,validateGrantAmount,problem,taipeiDay,nextCheckin} from '../wallet/wallet-common.js';
 import {checkinRewards,checkinReceipt,weeklyCheckinState} from '../wallet/weekly-checkin.js';
-import {ledgerIndex,sequenceKey,encodeHistory,decodeHistory} from './schema.js';
+import {ledgerIndex,legacyLedgerIndex,sequenceKey,encodeHistory,decodeHistory} from './schema.js';
 import {highlightEvent,highlightEventPath,highlightEventIndex} from './highlight-data.js';
 import {firestoreAdminWallets} from './admin-wallets.js';
 import {firestoreWalletHistory} from './wallet-history.js';
-import {unpack,zeroSummary,ledgerCategory} from './documents.js';
+import {unpack,zeroSummary} from './documents.js';
 import {INITIAL_BALANCE,openingKind,openingReason,isOpeningKind} from '../wallet/wallet-opening.js';
 import {nextRecordCode,validRecordCode} from './record-codes.js';
 import {DUEL_LEDGER_KIND,duelFingerprint,duelIntent,duelKey,duelView,settleDuel} from '../wallet/duel-settlement.js';
@@ -213,8 +213,8 @@ export class FirestoreWalletCore {
   }
   invalidateCache(){this.cache.clear();this.cacheGeneration++;}
   record(tx,ref,entry){
-    const id=String(entry.id).padStart(16,'0'),cat=ledgerCategory(entry.kind);
-    for(const name of ['ledger',`entries-${cat}`,`entries-${cat}-${entry.day}`,`entries-all-${entry.day}`]){
+    const {id,collections}=legacyLedgerIndex(entry);
+    for(const name of collections){
       this.write(tx,ref.collection(name).doc(id),entry,{create:true,index:{id:entry.id}});
     }
   }

@@ -2,7 +2,7 @@ import { createPublicKey, verify } from 'node:crypto';
 import { problem } from '../wallet/wallet-common.js';
 import { privateReply, commandError } from './bot-replies.js';
 import {adminPanel,balancePanel,previewControls,COMPONENTS_V2,framedReply,walletRoster,handlePanel,launchControls,parsePanel,panelId} from './discord-panel.js';
-import {commandPlayers,playerLabel} from './player-display.js';
+import {escapeText,commandPlayers,playerLabel} from './player-display.js';
 import {recordLabel} from '../firestore/record-codes.js';
 import {revokeNotificationStatus} from './grant-notification.js';
 import {casinoPreviewCommand, casinoPreviewMessage} from './casino-preview.js';
@@ -203,7 +203,6 @@ function commandFailure(interaction,store,error){
 const number=value=>value.toLocaleString('en-US');
 const signed=value=>`${value>=0?'+':''}${number(value)}`;
 const taipeiTime=value=>new Date(Date.parse(value)+8*3600000).toISOString().slice(0,19).replace('T',' ')+'（台灣時間）';
-const escapeText=value=>String(value).replace(/@/g,'＠').replace(/[\\`*_{}\[\]()<>~|#]/g,'\\$&');
 async function historyPage(page,players,budget=5600,target){
   await players.load([target,...page.rows.map(row=>row.actor)]);
   const fields=[];

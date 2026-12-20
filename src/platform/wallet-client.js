@@ -61,11 +61,13 @@ export function createWalletClient(session,fetchImpl=fetch,storage=globalThis.se
     const resuming=!!pending;
     pending ||= {bet,requestId:recoveryRequest(session.walletEpoch,crypto.randomUUID())};persist();
     let cooldowns=0,retries=0;
-    const started=clock();
+    const recoveryDeadline=clock()+60_000;
     try{
       for(;;){
         let remaining;
         while((remaining=nextSpinAt-clock())>0)await wait(remaining);
+        // A cooldown can outlast the recovery window while the tab is suspended.
+        if(retries && clock()>=recoveryDeadline)throw interrupted();
         try{const data=await request('/api/spin',pending,options);pending=null;persist();return data;}
         catch(error){
           if(error.code==='SPIN_COOLDOWN'&&cooldowns<2){
@@ -73,11 +75,10 @@ export function createWalletClient(session,fetchImpl=fetch,storage=globalThis.se
             nextSpinAt=Math.max(nextSpinAt,clock()+error.retryAfterMs+25);
             continue;
           }
-          // Keep the original wager in flight. Never schedule a new round to recover it.
-          if(options.recover&&error.transient&&retries<recoveryDelays.length&&clock()-started<60_000){
+          if(options.recover&&error.transient&&retries<recoveryDelays.length&&clock()<recoveryDeadline){
             if(retries===0)options.onRecovering?.();
             await wait(recoveryDelays[retries++]);
-            if(clock()-started<60_000)continue;
+            continue;
           }
           throw error;
         }

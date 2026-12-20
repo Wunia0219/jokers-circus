@@ -4,7 +4,7 @@ import {createServer} from 'vite';
 import {launchBrowser} from './helpers/browser.js';
 import {ENTRY_TIMING} from '../../src/games/yakyuken/pixi/entry-state.js';
 import {slotHeaderLayout,yakyukenHeaderLayout} from '../../src/games/yakyuken/pixi/header-layout.js';
-import {tableLayout,TABLE_MOVES} from '../../src/games/yakyuken/pixi/layout.js';
+import {tableLayout} from '../../src/games/yakyuken/pixi/layout.js';
 import {DEALER,characterRule} from '../../src/games/yakyuken/characters.js';
 import {APP_VERSION} from '../../src/version.js';
 

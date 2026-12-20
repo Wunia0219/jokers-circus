@@ -1,7 +1,17 @@
 import {deflateRawSync,inflateRawSync} from 'node:zlib';
+import {ledgerCategory as entryCategory} from './documents.js';
 
-export const entryCategory=kind=>({grant:'rewards',reversal:'rewards',reset:'rewards',checkin:'checkin',spin:'game'}[kind]||'other');
+export {entryCategory};
 export const sequenceKey=id=>String(id).padStart(16,'0');
+
+// Schema 1 imports and live writes must populate the same four collections.
+export function legacyLedgerIndex(entry){
+  const category=entryCategory(entry.kind);
+  return {id:sequenceKey(entry.id),collections:[
+    'ledger',`entries-${category}`,`entries-${category}-${entry.day}`,`entries-all-${entry.day}`,
+  ]};
+}
+
 const maxHistoryBytes=2*1024*1024;
 export function encodeHistory(records){
   const json=JSON.stringify(records.slice(0,100));
@@ -16,8 +26,7 @@ export function decodeHistory(value){
   return rows;
 }
 
-// Four scalar indexes on ONE authoritative document. Each query has only one
-// range/order field, uses the default single-field index, and isolates the owner.
+// Schema 2 uses owner-prefixed single-field indexes on one ledger document.
 export function ledgerIndex(entry){
   const owner=`${entry.guild}_${entry.user}:`,cat=entryCategory(entry.kind),id=sequenceKey(entry.id);
   return {ownerKey:owner+id,categoryKey:owner+cat+':'+id,

@@ -3,11 +3,11 @@ import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {inspectWalletDatabase} from '../sqlite/database.js';
 import {taipeiDay} from '../wallet/wallet-common.js';
-import {ledgerIndex,encodeHistory} from './schema.js';
+import {ledgerIndex,legacyLedgerIndex,encodeHistory} from './schema.js';
 import {resetMarker,resetEntryIds,resetIndex} from '../wallet/wallet-admin.js';
 import {highlightEventPath,highlightEventIndex,assertHighlightEvent,assertHighlightBoard,highlightEvent} from './highlight-data.js';
 import {receiptCode,validRecordCode} from './record-codes.js';
-import {zeroSummary as blank,ledgerCategory} from './documents.js';
+import {zeroSummary as blank} from './documents.js';
 import {DUEL_LEDGER_KIND,replayDuel} from '../wallet/duel-settlement.js';
 
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -45,7 +45,8 @@ export function firestoreImportPlan(filename,environment,{version=1}={}){
       wallets.set(base,{...row,...(closures.has(base)?{sinceDeparture:closures.get(base)}:{}),claimedDay:null,revision:0,history:[],summary:blank(),milestone:!!row.milestone});
     }
     for(const entry of db.prepare('SELECT * FROM ledger ORDER BY id').iterate()){
-      nextId=Math.max(nextId,entry.id);const base=`wallets/${entry.guild}_${entry.user}`,wallet=wallets.get(base),id=String(entry.id).padStart(16,'0'),cat=ledgerCategory(entry.kind);
+      nextId=Math.max(nextId,entry.id);
+      const base=`wallets/${entry.guild}_${entry.user}`,wallet=wallets.get(base);
       wallet.revision=entry.id;const current=entry.id>(wallet.sinceDeparture||0);
       if(current&&entry.kind===DUEL_LEDGER_KIND){
         if(version!==2)throw new Error('Challenge recovery requires Firestore schema 2');
@@ -53,7 +54,8 @@ export function firestoreImportPlan(filename,environment,{version=1}={}){
         wallet.duel=replayDuel(wallet.duel,operation,JSON.parse(operation.result),entry);
       }
       if(version===1){
-        for(const name of ['ledger',`entries-${cat}`,`entries-${cat}-${entry.day}`,`entries-all-${entry.day}`])put(`${base}/${name}/${id}`,entry,{id:entry.id});
+        const {id,collections}=legacyLedgerIndex(entry);
+        for(const name of collections)put(`${base}/${name}/${id}`,entry,{id:entry.id});
         put(`ledger/${entry.id}`,entry,entry.kind==='reset'?{operationKey:resetLinks.get(entry.id)||null}:{});
       }else{
         const key=entry.kind==='spin'?`spin:${entry.user}:${entry.reference}`:

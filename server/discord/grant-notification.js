@@ -1,7 +1,6 @@
-import {playerMention,playerMentions,playerLabel} from './player-display.js';
+import {escapeText,playerMention,playerMentions,playerLabel} from './player-display.js';
 import {GRANT_RECEIPT_NAME,receiptColors} from './casino-receipt.js';
 
-const escapeText=value=>String(value).replace(/@/g,'＠').replace(/[\\`*_{}\[\]()<>~|#]/g,'\\$&');
 
 export function grantAnnouncement({name, user, amount, reason, recordCode}) {
   return {

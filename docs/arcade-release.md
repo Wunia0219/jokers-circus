@@ -7,7 +7,7 @@
 | Worker | `jokers-circus-arcade-test` | `jokers-circus-production` |
 | 後台網址（部署後） | [測試後台](https://jokers-circus-arcade-test.nini900219.workers.dev/operator) | [正式後台](https://jokers-circus-production.nini900219.workers.dev/operator) |
 | Discord App | Joker’s Circus · Test | Joker’s Circus |
-| 遊戲入口 | 雙遊戲大廳，由後台控制揭曉／維護 | 1.1.1 起使用相同雙遊戲大廳 |
+| 遊戲入口 | 雙遊戲大廳，由後台控制揭曉／維護 | 雙遊戲大廳，由後台控制揭曉／維護 |
 | Discord | 共用指令與公開推播，另有私人 `/推播預覽` | `/戲籌`、`/戲籌管理`、啟動活動及公開推播 |
 | 排行榜推播 | 純文字 `@試運者`，不提及身分組 | 提及正式群的試運者身分組 |
 | CG | 保留全 CG 預覽和測試版圖片 | 依遊戲進度解鎖 |
@@ -17,7 +17,7 @@
 
 ## 四項發布前檢查
 
-1. **保留前版產物。** 首次雙遊戲測試從空白帳本開始，可以省略舊產物。後續更新測試服時保存它自己上一版的產物。正式服第一次接入也要保存當時實際上線的老虎機 `dist`。建置會保留原本的雜湊素材，讓換版時開著的頁面能完成當局。
+1. **保留前版產物。** 兩服分別保存目前線上的雜湊素材，讓已開啟的頁面完成當局。新功能要重新開啟 Discord 活動才會載入。
 2. **共用自動測試，在測試服做完整真人演練。** 每個提交跑一份 `npm run verify:ci`，另跑 `node scripts/qa/arcade-release.js` 與 `node scripts/qa/operator-console.js`。用測試帳號與手機、桌面 Discord 驗證登入、入場、暫停、繼續未結算回合和收據查詢。原請求重試應只結算一次。正式部署後只做健康、大廳、舊頁面與隱藏閘道的驗收，揭曉及暫停演練留在測試服。
 3. **分別建置並稽核。** `npm run arcade:preflight -- test` 產出 `dist-arcade-test`，`npm run arcade:preflight -- production-arcade` 產出正式雙遊戲的 `dist-arcade-production`。更新時以 `--legacy <該環境上次實際部署的產物路徑>` 保留前版素材。兩個指令都檢查環境綁定、建置對應的 Discord App 並做 Wrangler `--dry-run`，報告存到 `test-results/arcade-preflight/`。
 4. **各自備份與核對回退。** 測試服可用自己的帳本演練更新備份、核對備份、離線還原及 `S-`／`D-` 原請求。正式切換前核對正式服的最新快照與回退版本。備份解密與完整還原在隔離環境執行，入口與備份的日常操作走後台。參見[備份與恢復](recovery.md)。
@@ -31,7 +31,7 @@
 
 ## 正式雙遊戲發布準備
 
-1.2.1 使用 `wrangler.arcade-production.jsonc` 與 `dist-arcade-production`。排行榜沿用正式錢包、最近的有效備份及既有 SQLite Durable Object；首次開榜會在背景建立排名。離場晉升卡沿用正式遊玩頻道，通知「試運者｜Aleator」。[排行榜規則與推播](casino-announcements.md#總投入排行榜)
+正式雙遊戲使用 `wrangler.arcade-production.jsonc` 與 `dist-arcade-production`。排行榜沿用正式錢包、最近的有效備份及既有 SQLite Durable Object；首次開榜會在背景建立排名。離場晉升卡沿用正式遊玩頻道，通知「試運者｜Aleator」。[排行榜規則與推播](casino-announcements.md#總投入排行榜)
 
 1. 核對線上版本、`/readyz` 與 `/__ops/status` 的備份、帳本來源。確認正式 Bot 可在公告頻道發送訊息、嵌入連結、附加檔案及提及指定身分組。
 2. 使用目前已上線的素材做最後一次建置。完整 CI 也會建置同一個輸出目錄，所以下列指令依序執行。
@@ -39,13 +39,15 @@
 ```sh
 npm run verify:ci
 npm run arcade:preflight -- production-arcade --legacy <現行正式版產物目錄>
-npx wrangler versions upload --config wrangler.arcade-production.jsonc --tag 1.2.1
+npx wrangler versions upload --config wrangler.arcade-production.jsonc --tag "$(node -p "require('./package.json').version")"
 ```
 
 3. 記錄候選版本 ID 與線上版本 ID。授權發布時執行 `npx wrangler versions deploy <候選版本ID>@100 --config wrangler.arcade-production.jsonc`。要回退時用同一指令指定前版 ID。
 4. 發布後核對健康、備份及大廳實際版本，以正式帳號開啟排行榜並切換榜單。用下一次符合晉升條件的離場，確認公告頻道收到一張小卡且只提及指定身分組。
 
 ## 單一老虎機正式服接入
+
+以下只適用於舊版單遊戲設定。現行雙遊戲的 `/api/arcade` 應正常回應。
 
 正式設定使用 `./dist`，不啟用 `ARCADE_RELEASE_ENABLED`。把 `/operator`、`/__operator/*`、`/game-entry.json` 加到現有 `assets.run_worker_first` 路由。正式 Worker 保留既有 Discord App、聊天室機器人、@ 通知、DO、Firestore 及既有 Secrets。首次接入後台時新增正式服專用 Worker Secret `ARCADE_CONSOLE_TOKEN`（64 字元十六進位）。
 
@@ -80,7 +82,7 @@ npx wrangler versions upload --config wrangler.arcade-production.jsonc --tag 1.2
 
 ## 玩家遇到扣款或派彩回應中斷
 
-1. 請玩家保留原畫面。老虎機再按 SPIN 確認上一局，野球拳按畫面上的重試，或重新載入同一活動視窗讓遊戲恢復原請求。
+1. 請玩家保留原畫面。老虎機會先自動恢復，若仍未確認再按 SPIN 取回原局，野球拳按畫面上的重試，或重新載入同一活動視窗讓遊戲恢復原請求。
 2. 記下玩家、台灣時間和畫面上的 `S-`（老虎機）或 `D-`（野球拳）回報碼。請透過私訊或私下支援管道收集。
 3. 在後台的 **查詢玩家回報** 貼上使用者 ID 和回報碼，再按 **取回原結果**。查到結果時可核對原紀錄、時間和前後餘額，並複製回覆給玩家。查無紀錄時，先確認身分、時間和回報碼，讓玩家以同一操作再次確認。 [Discord 使用者 ID 說明](https://support.discord.com/hc/en-us/articles/206346498-Where-can-I-find-my-User-Server-Message-ID)
 4. 若同時有多名玩家回報，先關閉受影響遊戲的入口。到 **備份與服務恢復** 查看上次成功時間，可手動更新備份並核對完整性。看到服務就緒後可重新開放入口。

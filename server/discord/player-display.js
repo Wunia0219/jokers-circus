@@ -1,4 +1,5 @@
 const snowflake=value=>typeof value==='string'&&/^\d{17,20}$/.test(value);
+export const escapeText=value=>String(value).replace(/@/g,'＠').replace(/[\\`*_{}\[\]()<>~|#]/g,'\\$&');
 export const playerMention=user=>snowflake(user)?`<@${user}>`:null;
 // Only verified session/outbox IDs may notify; display names never do.
 export function playerMentions(users=[]){
