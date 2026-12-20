@@ -83,7 +83,7 @@
 - 通關留影採角色登場圖，保留通關勝場與角色配色；收據以合計為主，只列實際遊玩的遊戲。示例以派彩減老虎機下注及野球拳入場費，不含簽到與管理員發放。通關卡預繪成無損 WebP；收據以預繪底圖與字形產生 PNG，共用 Noto Sans TC、Noto Serif TC、Georgia 字型和配色，以附件更新原本的私人回覆，正文與替代文字也提供完整數據。重建素材使用 `node scripts/assets/build-casino-preview-art.js`（Windows 設計字型、Playwright Chromium 與 Python Pillow）。
 - 「獲得戲籌」預覽沿用大獎卡的附件做法，採黑金收據外框並顯示範例金額、發放原因與紀錄編號。卡片不附遊戲按鈕。私密回覆顯示執行者的 @ 樣式，不會觸發提及通知或發放戲籌。
 - 測試 Worker 使用 `DISCORD_COMMAND_PROFILE=test-parity`。`/戲籌`、`/戲籌管理`、雙遊戲營運和玩家回報使用與正式服相同的流程及權限檢查。`/推播預覽` 仍是測試 App 的私人示例。
-- 測試服公開通知使用測試 App 自己的 `DISCORD_BOT_TOKEN`。入場、離場、大獎、通關和發放通知沿用正式流程。排行榜在測試群以 `DISCORD_LEADERBOARD_TEXT` 顯示「@試運者」文字。有設定本群的通知身分組 ID 時，改用該身分組提及。
+- 測試服公開通知使用測試 App 自己的 `DISCORD_BOT_TOKEN`。入場、離場、大獎、通關和發放通知沿用正式流程。排行榜在測試群以 `DISCORD_LEADERBOARD_TEXT` 顯示「@試運者」純文字，測試服不設定 `DISCORD_LEADERBOARD_ROLE_ID`，以免通知群組成員。
 - 測試 Bot 只接受單一測試群，公告頻道須和指令允許清單的唯一文字頻道 `1564243344857632818` 一致。部署前用 `arcade:preflight -- test` 核對測試 App、群、頻道及環境。測試服公開通知使用專屬 Bot，測試與正式的憑證、頻道及身分組各自設定。
 
 出入場整合在 Cloudflare runtime，本機 Node／SQLite QA 不對真實頻道發送。以隔離資料驗證得獎、去重與恢復；正式環境唯讀檢查健康、指令與圖片。真人確認登入、入離場與手機提醒，不以正式下注製造測試大獎。部署現況見[客戶交付](customer-handoff.md)，測試見[驗收文件](testing.md)。

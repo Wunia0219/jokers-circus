@@ -8,7 +8,9 @@
 | 後台網址（部署後） | [測試後台](https://jokers-circus-arcade-test.nini900219.workers.dev/operator) | [正式後台](https://jokers-circus-production.nini900219.workers.dev/operator) |
 | Discord App | Joker’s Circus · Test | Joker’s Circus |
 | 遊戲入口 | 雙遊戲大廳，由後台控制揭曉／維護 | 1.1.1 起使用相同雙遊戲大廳 |
-| Discord | 原有指令，私下回覆 | 原有指令、聊天室機器人與 @ 通知 |
+| Discord | 共用指令與公開推播，另有私人 `/推播預覽` | `/戲籌`、`/戲籌管理`、啟動活動及公開推播 |
+| 排行榜推播 | 純文字 `@試運者`，不提及身分組 | 提及正式群的試運者身分組 |
+| CG | 保留全 CG 預覽和測試版圖片 | 依遊戲進度解鎖 |
 | 帳本 | `slot-game-203db` / `jokers-circus-arcade-test` | `jokers-circus-production` / `jokers-circus-v2-20261030-production` |
 | Wrangler 設定 | `wrangler.arcade-test.jsonc` | `wrangler.arcade-production.jsonc` |
 | 監控 Worker | `jokers-circus-arcade-test-monitor` | `jokers-circus-monitor` |

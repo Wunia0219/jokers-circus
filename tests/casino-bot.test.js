@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {walletSettings} from '../server/wallet/settings.js';
+import {checkinRewards} from '../server/wallet/weekly-checkin.js';
+import {commandChannels,testCommandProfile} from '../server/discord/discord-channel-scope.js';
 import {CasinoBot,casinoBotSettings} from '../server/discord/casino-bot.js';
 import {highlightAnnouncement} from '../server/discord/highlight-card.js';
 import {casinoPreviewCommand} from '../server/discord/casino-preview.js';
@@ -8,6 +12,41 @@ import {handleCommand} from '../server/discord/commands.js';
 import {completeDeferredCommand} from '../server/discord/deferred-command.js';
 import {highlightSettings} from '../server/discord/highlights.js';
 const guild='100000000000000001',channel='100000000000000002',applicationId='100000000000000003',token='isolated-bot-token-'.repeat(3);
+test('arcade release configs share commands, rewards and notices while keeping test mentions inert',async()=>{
+  async function exercise(stage){
+    const config=JSON.parse(readFileSync(new URL('../wrangler.arcade-'+stage+'.jsonc',import.meta.url),'utf8'));
+    const env=config.vars;
+    assert.equal(env.APP_ENV,stage);
+    assert.equal(env.ARCADE_RELEASE_ENABLED,'true');
+    assert.equal(testCommandProfile(env),stage==='test'?'test-parity':null);
+    assert.equal(env.ARCADE_CG_PREVIEW_ALL==='true',stage==='test');
+    const settings=walletSettings(env,{cloud:true});
+    const {botSettings:bot}=highlightSettings({...env,DISCORD_BOT_TOKEN:token},{
+      guildIds:new Set(settings.guildIds),assertGuild:id=>assert.deepEqual(settings.guildIds,[id]),
+    });
+    assert.deepEqual(commandChannels(env),[bot.channel]);
+    const posts=[];
+    const sender=new CasinoBot({...bot,fetchImpl:async(url,options)=>{
+      if(url.endsWith('/users/@me'))return Response.json({id:bot.applicationId,bot:true});
+      if(url.endsWith('/channels/'+bot.channel))return Response.json({id:bot.channel,guild_id:bot.guild,type:0});
+      assert.ok(url.endsWith('/channels/'+bot.channel+'/messages'));
+      posts.push(JSON.parse(options.body instanceof FormData?options.body.get('payload_json'):options.body));
+      return Response.json({id:'100000000000000004',channel_id:bot.channel});
+    }});
+    const win=highlightAnnouncement({name:'Player',user:'100000000000000009',tier:'mega',multiplier:100});
+    assert.equal((await sender.send(win,'win:1')).kind,'sent');
+    assert.equal((await sender.sendLeaderboard({embeds:[{title:'排行榜'}]},'promotion:1')).kind,'sent');
+    return {bot,posts,rewards:checkinRewards(settings.weeklyRewards),roles:settings.adminRoles};
+  }
+  const live=await exercise('production'),qa=await exercise('test');
+  for(const key of ['applicationId','guild','channel'])assert.notEqual(qa.bot[key],live.bot[key]);
+  assert.deepEqual(qa.rewards,live.rewards);
+  assert.deepEqual(qa.roles,live.roles);
+  assert.deepEqual(qa.posts[0],live.posts[0]);
+  assert.match(live.bot.leaderboardRoleId,/^\d{17,20}$/);
+  assert.deepEqual(live.posts[1].allowed_mentions,{parse:[],roles:[live.bot.leaderboardRoleId]});
+  assert.deepEqual(qa.posts[1],{...live.posts[1],content:'@試運者',allowed_mentions:{parse:[]}});
+});
 function fixture({identity=applicationId,destination=guild,send}={}){
   const calls=[];let now=1000;
   const bot=new CasinoBot({guild,channel,applicationId,token,clock:()=>now,fetchImpl:async(url,options)=>{
